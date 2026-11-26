@@ -1,0 +1,32 @@
+name: CI
+
+# Every push and pull request: the logic tests, and a full release build, so a broken
+# build (for example the Windows resources) shows up before a release is tagged.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Test the logic
+        run: cargo test --lib --locked
+      - name: Build
+        run: cargo build --release --locked

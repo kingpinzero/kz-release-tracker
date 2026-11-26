@@ -1,0 +1,44 @@
+name: Release
+
+# Push a tag such as v3.3.0 and this builds the exe and publishes a GitHub Release with it,
+# the SHA-256 and the notes from CHANGELOG.md. The tag must match `version` in Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $($env:GITHUB_REF_NAME) does not match version $v in Cargo.toml" }
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test the logic
+        run: cargo test --lib --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Collect, hash and write the notes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/kz-release-tracker.exe dist/KZReleaseTracker.exe
+          $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          & tools/release-notes.ps1 -Version $v -Exe dist/KZReleaseTracker.exe -Out "dist/release-notes.md"
+          if ((Get-Item dist/KZReleaseTracker.exe).Length -lt 100000) { throw "exe is suspiciously small" }
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME dist/KZReleaseTracker.exe dist/KZReleaseTracker.exe.sha256 `
+            --title $env:GITHUB_REF_NAME --notes-file dist/release-notes.md
