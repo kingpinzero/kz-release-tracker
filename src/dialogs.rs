@@ -13,8 +13,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, Se
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const ID_TOKEN: i32 = 301;
+const ID_SGDB: i32 = 312;
+const ID_SGDB_NOTE: i32 = 313;
 const ID_NOTE: i32 = 302;
 const ID_LAUNCH: i32 = 303;
+const ID_THUMBS: i32 = 310;
+const ID_THUMBS_NOTE: i32 = 311;
+const ID_APPUPD: i32 = 314;
 const ID_ABOUT: i32 = 304;
 const ID_SAVE: i32 = 305;
 const ID_CANCEL: i32 = 306;
@@ -65,6 +70,11 @@ fn register(app: &App) {
 /// Outer rounded frame of the token box, in dialog pixels.
 fn token_frame(app: &App) -> RECT {
     RECT { left: app.s(14), top: app.s(36), right: app.s(14 + 412), bottom: app.s(36 + 26) }
+}
+
+/// Outer rounded frame of the SteamGridDB key box.
+fn sgdb_frame(app: &App) -> RECT {
+    RECT { left: app.s(14), top: app.s(180), right: app.s(14 + 412), bottom: app.s(180 + 26) }
 }
 
 unsafe fn child(dlg: HWND, app: &App, class: &str, text: &str, style: u32, ex: u32, id: i32, x: i32, y: i32, wd: i32, h: i32) -> HWND {
@@ -121,13 +131,13 @@ pub fn show_settings(app: &App) {
     unsafe {
         let parent = app.hwnd.get();
         let st = Dlg { app, done: Cell::new(false), save: Cell::new(false), brush: Cell::new(null_mut()), field: Cell::new(null_mut()), value: RefCell::new(None) };
-        let dlg = make_dialog(app, parent, t("Settings"), 440, 252, &st);
+        let dlg = make_dialog(app, parent, t("Settings"), 440, 464, &st);
         if dlg.is_null() {
             return;
         }
-        let (token, launch) = {
+        let (token, launch, thumbs, sgdb, appupd) = {
             let d = app.data.borrow();
-            (d.settings.token.clone(), d.settings.check_on_launch)
+            (d.settings.token.clone(), d.settings.check_on_launch, d.settings.thumbnails, d.settings.steamgriddb_key.clone(), !d.settings.no_app_update_check)
         };
         child(dlg, app, "STATIC", t("GitHub token (optional, used for github.com only)"), SS_LEFT, 0, 300, 14, 14, 412, 18);
         let edit = child(dlg, app, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32, 0, ID_TOKEN, 22, 40, 396, 18);
@@ -136,13 +146,31 @@ pub fn show_settings(app: &App) {
         child(
             dlg, app, "STATIC",
             t("Not needed for normal use: releases are read from GitHub's public feed. A token only helps if the feed is blocked or for stable-only mode. It is stored in plain text in projects.json and is never written to exported files."),
-            SS_LEFT, 0, ID_NOTE, 14, 68, 412, 90,
+            SS_LEFT, 0, ID_NOTE, 14, 68, 412, 84,
         );
-        let cb = child(dlg, app, "BUTTON", t("Check for updates when the app starts"), WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0, ID_LAUNCH, 14, 164, 412, 22);
+        child(dlg, app, "STATIC", t("SteamGridDB API key (optional, for covers)"), SS_LEFT, 0, 300, 14, 158, 412, 18);
+        let sg = child(dlg, app, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32, 0, ID_SGDB, 22, 184, 396, 18);
+        SetWindowTextW(sg, w(&sgdb).as_ptr());
+        SendMessageW(sg, EM_SETLIMIT, 100, 0);
+        child(
+            dlg, app, "STATIC",
+            t("A free key from steamgriddb.com (Preferences > API) lets \"Find covers online\" also look up games the Libretro archive does not have, such as modern ones. It is sent to steamgriddb.com only, stored in plain text in projects.json and never exported."),
+            SS_LEFT, 0, ID_SGDB_NOTE, 14, 212, 412, 76,
+        );
+        let cb = child(dlg, app, "BUTTON", t("Check for updates when the app starts"), WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0, ID_LAUNCH, 14, 294, 412, 22);
         SendMessageW(cb, BM_SETCHECK, if launch { BST_CHECKED } else { BST_UNCHECKED } as usize, 0);
-        child(dlg, app, "BUTTON", t("About"), WS_TABSTOP | BS_PUSHBUTTON as u32, 0, ID_ABOUT, 14, 208, 84, 28);
-        child(dlg, app, "BUTTON", t("Save"), WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, ID_SAVE, 426 - 84 - 8 - 84, 208, 84, 28);
-        child(dlg, app, "BUTTON", t("Cancel"), WS_TABSTOP | BS_PUSHBUTTON as u32, 0, ID_CANCEL, 426 - 84, 208, 84, 28);
+        let tb = child(dlg, app, "BUTTON", t("Show a small picture next to each project"), WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0, ID_THUMBS, 14, 322, 412, 22);
+        SendMessageW(tb, BM_SETCHECK, if thumbs { BST_CHECKED } else { BST_UNCHECKED } as usize, 0);
+        child(
+            dlg, app, "STATIC",
+            t("Downloaded from the internet when you turn this on: the picture of each project's owner. They are kept in a \"thumbs\" folder next to projects.json."),
+            SS_LEFT, 0, ID_THUMBS_NOTE, 34, 346, 392, 36,
+        );
+        let ab = child(dlg, app, "BUTTON", &tr!("Tell me when a new version of {} is out", APP_NAME), WS_TABSTOP | BS_AUTOCHECKBOX as u32, 0, ID_APPUPD, 14, 386, 412, 22);
+        SendMessageW(ab, BM_SETCHECK, if appupd { BST_CHECKED } else { BST_UNCHECKED } as usize, 0);
+        child(dlg, app, "BUTTON", t("About"), WS_TABSTOP | BS_PUSHBUTTON as u32, 0, ID_ABOUT, 14, 420, 84, 28);
+        child(dlg, app, "BUTTON", t("Save"), WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, ID_SAVE, 426 - 84 - 8 - 84, 420, 84, 28);
+        child(dlg, app, "BUTTON", t("Cancel"), WS_TABSTOP | BS_PUSHBUTTON as u32, 0, ID_CANCEL, 426 - 84, 420, 84, 28);
         SetFocus(edit);
         run_modal_keep(parent, dlg, &st, app, edit);
         if st.save.get() {
@@ -169,6 +197,29 @@ pub fn show_category_prompt(app: &App) -> Option<String> {
         run_modal(parent, dlg, &st, app);
         let name = st.value.borrow().clone();
         name.map(|n| clean_category(&n)).filter(|n| !n.is_empty())
+    }
+}
+
+/// A small window asking for a name, starting from `initial` (Rename in the grid). `None` when cancelled.
+pub fn show_name_prompt(app: &App, title: &str, label: &str, initial: &str) -> Option<String> {
+    unsafe {
+        let parent = app.hwnd.get();
+        let st = Dlg { app, done: Cell::new(false), save: Cell::new(false), brush: Cell::new(null_mut()), field: Cell::new(null_mut()), value: RefCell::new(None) };
+        let dlg = make_dialog(app, parent, title, 440, 124, &st);
+        if dlg.is_null() {
+            return None;
+        }
+        child(dlg, app, "STATIC", label, SS_LEFT, 0, 300, 14, 14, 412, 18);
+        let edit = child(dlg, app, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, ID_CATNAME, 22, 40, 396, 18);
+        SetWindowTextW(edit, w(initial).as_ptr());
+        SendMessageW(edit, EM_SETLIMIT, 120, 0);
+        child(dlg, app, "BUTTON", "OK", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, 0, ID_CATOK, 426 - 84 - 8 - 84, 80, 84, 28);
+        child(dlg, app, "BUTTON", t("Cancel"), WS_TABSTOP | BS_PUSHBUTTON as u32, 0, ID_CANCEL, 426 - 84, 80, 84, 28);
+        SetFocus(edit);
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        run_modal(parent, dlg, &st, app);
+        let name = st.value.borrow().clone();
+        name
     }
 }
 
@@ -268,10 +319,11 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 st.brush.set(CreateSolidBrush(p.bg));
             }
             FillRect(wp as HDC, &rc, st.brush.get());
-            let edit = main_edit(hwnd);
-            if !edit.is_null() {
-                // rounded frame around the token box (the edit control itself is borderless)
-                let fr = token_frame(app);
+            // rounded frame around each text box (the edit controls themselves are borderless)
+            for (edit, fr) in [(main_edit(hwnd), token_frame(app)), (GetDlgItem(hwnd, ID_SGDB), sgdb_frame(app))] {
+                if edit.is_null() {
+                    continue;
+                }
                 let fill = CreateSolidBrush(p.field);
                 let pen = CreatePen(PS_SOLID, 1, if GetFocus() == edit { p.sel_bg } else { p.border });
                 let (ob, op) = (SelectObject(wp as HDC, fill as HGDIOBJ), SelectObject(wp as HDC, pen as HGDIOBJ));
@@ -285,17 +337,17 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             1
         }
         WM_LBUTTONDOWN => {
-            let edit = main_edit(hwnd);
             let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
-            let fr = token_frame(app);
-            if !edit.is_null() && x >= fr.left && x < fr.right && y >= fr.top && y < fr.bottom {
-                SetFocus(edit);
+            for (edit, fr) in [(main_edit(hwnd), token_frame(app)), (GetDlgItem(hwnd, ID_SGDB), sgdb_frame(app))] {
+                if !edit.is_null() && x >= fr.left && x < fr.right && y >= fr.top && y < fr.bottom {
+                    SetFocus(edit);
+                }
             }
             0
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLORDLG => {
             let id = GetDlgCtrlID(lp as HWND);
-            SetTextColor(wp as HDC, if id == ID_NOTE { p.sub_fg } else if is_link(id) { p.link } else { p.fg });
+            SetTextColor(wp as HDC, if id == ID_NOTE || id == ID_SGDB_NOTE { p.sub_fg } else if is_link(id) { p.link } else { p.fg });
             SetBkColor(wp as HDC, p.bg);
             if st.brush.get().is_null() {
                 st.brush.set(CreateSolidBrush(p.bg));
@@ -319,20 +371,30 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_COMMAND => {
             let id = loword(wp) as i32;
-            if (id == ID_TOKEN || id == ID_CATNAME) && (hiword(wp) == EN_SETFOCUS || hiword(wp) == EN_KILLFOCUS) {
-                let fr = token_frame(app);
+            if (id == ID_TOKEN || id == ID_CATNAME || id == ID_SGDB) && (hiword(wp) == EN_SETFOCUS || hiword(wp) == EN_KILLFOCUS) {
+                let fr = if id == ID_SGDB { sgdb_frame(app) } else { token_frame(app) };
                 InvalidateRect(hwnd, &fr, 1);
             }
             match id {
                 ID_SAVE | 1 if !GetDlgItem(hwnd, ID_TOKEN).is_null() => {
                     let token = text_of(GetDlgItem(hwnd, ID_TOKEN)).trim().to_string();
+                    let sgdb = text_of(GetDlgItem(hwnd, ID_SGDB)).trim().to_string();
                     let launch = SendMessageW(GetDlgItem(hwnd, ID_LAUNCH), BM_GETCHECK, 0, 0) as u32 == BST_CHECKED;
+                    let thumbs = SendMessageW(GetDlgItem(hwnd, ID_THUMBS), BM_GETCHECK, 0, 0) as u32 == BST_CHECKED;
+                    let appupd = SendMessageW(GetDlgItem(hwnd, ID_APPUPD), BM_GETCHECK, 0, 0) as u32 == BST_CHECKED;
                     {
                         let mut d = app.data.borrow_mut();
                         d.settings.token = token.chars().take(200).collect();
+                        d.settings.steamgriddb_key = sgdb.chars().take(100).collect();
                         d.settings.check_on_launch = launch;
+                        d.settings.thumbnails = thumbs;
+                        if appupd && d.settings.no_app_update_check {
+                            d.settings.app_update_checked.clear(); // turned on again: look at the next start
+                        }
+                        d.settings.no_app_update_check = !appupd;
                     }
                     app.persist();
+                    app.thumbs_setting_changed();
                     app.set_status(t("Settings saved."));
                     st.save.set(true);
                     st.done.set(true);

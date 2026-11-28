@@ -41,7 +41,9 @@ Scarica `KZReleaseTracker.exe` dall'**[ultima release](https://github.com/kingpi
 - **Nomi migliori.** Aggiungendo un progetto GitHub viene letto il README: il nome diventa il titolo del README, o ciò che significa una sigla (`MKW` è *Mario Kart World*). Puoi rinominare ogni progetto con la matita, **F2** o il menu del tasto destro.
 - **Cerca** su GitHub e GitLab per parole (`nier recomp`) e aggiungi un risultato con un clic.
 - **Tre temi:** Chiaro, Scuro e **Neon** (predefinito), con bordi luminosi e tab nei colori dei produttori di console.
-- **Tre lingue: English, Italiano, Español.** L'app parte nella lingua di Windows; la bandiera in basso a destra la cambia subito.
+- **Cinque lingue: English, Italiano, Español, Português (Brasil), Français.** L'app parte nella lingua di Windows; la bandiera in basso a destra la cambia subito.
+- **Piccole immagini** (facoltative, spente di default): l'avatar del proprietario di ogni progetto accanto al nome, scaricato sul tuo PC quando lo attivi in *Impostazioni* e tenuto in una cartella `thumbs` accanto a `projects.json`. Nulla è incluso nell'app.
+- **Avviso nuova versione:** al massimo una volta al giorno, all'avvio, l'app controlla l'ultima release di questo repository e ti avvisa una volta se ne è uscita una più recente, offrendo di aprire la pagina di download. Non installa mai nulla da sola; si spegne in *Impostazioni*.
 - **Importa / Esporta** l'elenco in `.json` (unisci o sostituisci; il token non viene mai esportato).
 - Ordinamento per colonna, DPI per monitor, colonne ridimensionabili. Portatile: niente installer, niente voci nel registro. I dati sono in `projects.json` accanto all'exe (o in `%APPDATA%\KZReleaseTracker` se quella cartella è in sola lettura).
 

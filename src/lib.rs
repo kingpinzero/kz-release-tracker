@@ -16,10 +16,18 @@ mod categories;
 mod fx;
 mod names;
 mod search;
+mod thumbs;
+mod covers;
+mod libretro;
+mod steamgriddb;
 pub use categories::*;
 pub use fx::*;
 pub use names::*;
 pub use search::*;
+pub use thumbs::*;
+pub use covers::*;
+pub use libretro::*;
+pub use steamgriddb::*;
 
 pub const APP_NAME: &str = "KZ Release Tracker";
 pub const APP_AUTHOR: &str = "KingpinZero";
@@ -83,6 +91,10 @@ pub trait Net {
     fn feed_get(&self, owner: &str, repo: &str) -> Result<String, GitHubError>;
     /// GET a public JSON document from any host (GitLab, Gitea / Forgejo, ...); no credentials are sent.
     fn http_json(&self, url: &str) -> Result<Value, GitHubError>;
+    /// GET JSON from SteamGridDB with the user's API key (sent as a bearer token to that host only).
+    fn http_json_auth(&self, url: &str, bearer: &str) -> Result<Value, GitHubError>;
+    /// GET a small file (a picture) from any host; at most `max` bytes. No credentials are sent.
+    fn http_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, GitHubError>;
     /// API calls left this hour, as reported by the last API response.
     fn rate_remaining(&self) -> Option<i64>;
 }
@@ -148,11 +160,36 @@ pub struct Settings {
     /// "" = the language of Windows; otherwise "en", "it" or "es".
     #[serde(skip_serializing_if = "String::is_empty")]
     pub language: String,
+    /// Show the small picture of each project (downloaded from the internet). Off until the user turns it on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thumbnails: bool,
+    /// The user's own SteamGridDB API key (optional): covers for games the Libretro archive lacks. Never exported.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub steamgriddb_key: String,
+    /// Show the projects as a grid of covers instead of the list.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub grid_view: bool,
+    /// Cover box of the grid in pixels at 96 DPI (0 = the default).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub grid_size: u32,
+    /// The user switched off the once-a-day look for a newer version of this app.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_app_update_check: bool,
+    /// The day (YYYY-MM-DD) the app last looked for a newer version of itself.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub app_update_checked: String,
+    /// The newest version already announced, so the same one is told only once.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub app_update_told: String,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { token: String::new(), check_on_launch: false, theme: String::new(), sort_col: String::new(), sort_asc: true, categories: Vec::new(), language: String::new() }
+        Settings { token: String::new(), check_on_launch: false, theme: String::new(), sort_col: String::new(), sort_asc: true, categories: Vec::new(), language: String::new(), thumbnails: false, steamgriddb_key: String::new(), grid_view: false, grid_size: 0, no_app_update_check: false, app_update_checked: String::new(), app_update_told: String::new() }
     }
 }
 
@@ -606,6 +643,13 @@ pub fn parse_data(text: &str) -> Option<Data> {
             _ => String::new(),
         };
         data.settings.sort_asc = s.get("sort_asc") != Some(&Value::Bool(false));
+        data.settings.thumbnails = s.get("thumbnails").is_some_and(truthy);
+        data.settings.steamgriddb_key = str_field(s.get("steamgriddb_key"), 100);
+        data.settings.grid_view = s.get("grid_view").is_some_and(truthy);
+        data.settings.no_app_update_check = s.get("no_app_update_check").is_some_and(truthy);
+        data.settings.app_update_checked = str_field(s.get("app_update_checked"), 10);
+        data.settings.app_update_told = str_field(s.get("app_update_told"), 40);
+        data.settings.grid_size = s.get("grid_size").and_then(|v| v.as_u64()).map_or(0, |n| (n as u32).clamp(112, 256));
         data.settings.language = match s.get("language").and_then(|l| l.as_str()).and_then(i18n::Lang::from_code) {
             Some(l) => l.code().to_string(),
             None => String::new(),
@@ -907,6 +951,38 @@ pub fn get_latest(net: &dyn Net, owner: &str, repo: &str, token: &str, include_p
         }
     }
     fetch_latest_release(net, owner, repo, token, include_pre)
+}
+
+// ---------------------------------------------------------------------------
+// This app's own updates (notify only: the user downloads the new version himself).
+
+/// The numbers of a version tag: "v3.4.0" -> [3, 4, 0]; "3.5.0-beta" -> [3, 5, 0].
+fn version_parts(tag: &str) -> Vec<u64> {
+    let t = tag.trim().trim_start_matches(['v', 'V']);
+    let t = t.split(['-', '+', ' ']).next().unwrap_or("");
+    t.split('.').map_while(|p| p.parse::<u64>().ok()).collect()
+}
+
+/// Is `latest` a higher version than `current`? Anything that is not a version number is "no".
+pub fn version_newer(latest: &str, current: &str) -> bool {
+    let (a, b) = (version_parts(latest), version_parts(current));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// The latest release of this app when it is newer than the running version (feed only: no quota).
+pub fn newer_app_release(net: &dyn Net, current: &str) -> Result<Option<Release>, GitHubError> {
+    let rest = REPO_URL.trim_start_matches("https://github.com/");
+    let (owner, repo) = rest.split_once('/').unwrap_or(("", ""));
+    Ok(fetch_latest_from_feed(net, owner, repo)?.filter(|r| version_newer(&r.tag, current)))
 }
 
 // ---------------------------------------------------------------------------

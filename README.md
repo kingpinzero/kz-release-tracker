@@ -41,7 +41,11 @@ Get `KZReleaseTracker.exe` from the **[latest release](https://github.com/kingpi
 - **Better names.** When adding a GitHub project the README is read: the name becomes the README's title, or what an abbreviation stands for (`MKW` is *Mario Kart World*). Rename any project with the pencil, **F2** or the right-click menu.
 - **Search** GitHub and GitLab by words (`nier recomp`) and add a result with one click.
 - **Three themes:** Light, Dark and **Neon** (the default), with glowing edges and tabs in the colours of the console makers.
-- **Three languages: English, Italiano, Español.** The app starts in the language of Windows; the flag at the bottom right switches it at once.
+- **Five languages: English, Italiano, Español, Português (Brasil), Français.** The app starts in the language of Windows; the flag at the bottom right switches it at once.
+- **Small pictures** (optional, off by default): the avatar of each project's owner next to its name, downloaded on your PC when you turn it on in *Settings* and kept in a `thumbs` folder next to `projects.json`. Nothing is bundled with the app.
+- **Covers you choose:** right-click a project > *Set cover...* and pick a picture from your PC; it is shown large when the mouse rests on the project. Kept in a `covers` folder next to `projects.json`; nothing is bundled or downloaded. *Find covers online* looks them up in the public [Libretro thumbnail archive](https://github.com/libretro-thumbnails) for the system in the project's name (`(PS1)`, `(Saturn)`...) or category; without a cover the project shows a card with its name. With your own free [SteamGridDB](https://www.steamgriddb.com) API key (*Settings*) it also finds modern games. Covers belong to their owners and are downloaded by you, for your own use.
+- **New-version notice:** once a day at most, at start-up, the app looks at the latest release of this repository and tells you once if a newer one is out, offering to open the download page. It never installs anything by itself; switch it off in *Settings*.
+- **List or grid.** A button at the bottom right switches to a grid of covers: name, release (with an *Update* pill) and author under each one.
 - **Import / Export** the list as `.json` (merge or replace; the token is never exported).
 - Sort by any column, per-monitor DPI, resizable columns. Portable: no installer, no registry entries. The data is `projects.json` next to the exe (or in `%APPDATA%\KZReleaseTracker` if that folder is read-only).
 
@@ -68,7 +72,12 @@ The result is in `dist\`: `KZReleaseTracker.exe`, its `.sha256` and the release 
 |---|---|
 | `src/lib.rs` | All logic without Windows code: parsing, release lookup, update detection, import/export, sorting. Unit-tested |
 | `src/categories.rs`, `src/names.rs`, `src/search.rs` | Categories and tabs, names from the README, project search |
-| `src/i18n.rs`, `src/i18n/` | Languages: English in the code, Italian and Spanish tables, and a test that no text goes untranslated |
+| `src/i18n.rs`, `src/i18n/` | Languages: English in the code, one table per other language, and a test that no text goes untranslated |
+| `src/thumbs.rs` | The small pictures: where to get one, reading PNG / JPEG safely, the cache. Unit-tested |
+| `src/covers.rs` | The covers: reading the picture you pick, shrinking it, the small JPEG kept on disk. Unit-tested |
+| `src/libretro.rs` | Finding a game's cover in the Libretro archive: clean title, matching, regions, file lists. Unit-tested |
+| `src/steamgriddb.rs` | The optional second source of covers: search by name, best box art, only SteamGridDB's own addresses. Unit-tested |
+| `src/ui/grid.rs` | The grid view: tiles drawn pixel by pixel, selection and keyboard |
 | `src/fx.rs` | The Neon look: rounded boxes with glow and the flags, drawn pixel by pixel |
 | `src/ui.rs`, `src/dialogs.rs`, `src/http.rs` | The Win32 windows and HTTPS through WinHTTP |
 | `app.rc`, `app.manifest`, `icon.ico`, `build.rs` | Icon, version info, DPI and modern-controls manifest |
@@ -76,7 +85,7 @@ The result is in `dist\`: `KZReleaseTracker.exe`, its `.sha256` and the release 
 
 ## Adding a language
 
-Every visible text is written once in English in the code, as `t("...")`. The Italian and Spanish texts are the tables in `src/i18n/it.rs` and `src/i18n/es.rs`: copy one, translate the right-hand side, add the language to `src/i18n.rs` and its flag to `src/fx.rs`. The test `every_text_is_translated` lists whatever is missing.
+Every visible text is written once in English in the code, as `t("...")`. The other texts are the tables in `src/i18n/` (`it.rs`, `es.rs`, `pt.rs`, `fr.rs`): copy one, translate the right-hand side, add the language to `src/i18n.rs` and its flag to `src/fx.rs`. The test `every_text_is_translated` lists whatever is missing.
 
 ## Credits
 

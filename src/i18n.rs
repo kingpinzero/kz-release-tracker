@@ -1,9 +1,9 @@
-//! Languages: English (the text written in the code), Italian and Spanish.
+//! Languages: English (the text written in the code), Italian, Spanish, Portuguese (Brazil) and French.
 //!
 //! Every visible text is written once, in English, as `t("...")` (or `tr!("... {} ...", x)` when it has
 //! values in it). The English text is the key: a language looks it up in its table and falls back to
-//! English when it is missing. A test reads the sources and checks that every text used has an Italian
-//! and a Spanish translation, so a forgotten one cannot ship.
+//! English when it is missing. A test reads the sources and checks that every text used has a translation
+//! in every language, so a forgotten one cannot ship.
 //!
 //! Values go where `{}` stands, in order; a translation that needs another order writes `{1}`, `{0}`.
 
@@ -22,16 +22,20 @@ use std::sync::OnceLock;
 
 mod it;
 mod es;
+mod pt;
+mod fr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     En,
     It,
     Es,
+    Pt,
+    Fr,
 }
 
 /// In the order of the flag menu.
-pub const LANGS: [Lang; 3] = [Lang::En, Lang::It, Lang::Es];
+pub const LANGS: [Lang; 5] = [Lang::En, Lang::It, Lang::Es, Lang::Pt, Lang::Fr];
 
 impl Lang {
     /// What is saved in the settings.
@@ -40,6 +44,8 @@ impl Lang {
             Lang::En => "en",
             Lang::It => "it",
             Lang::Es => "es",
+            Lang::Pt => "pt",
+            Lang::Fr => "fr",
         }
     }
 
@@ -53,6 +59,8 @@ impl Lang {
             Lang::En => "English",
             Lang::It => "Italiano",
             Lang::Es => "Espa\u{f1}ol",
+            Lang::Pt => "Portugu\u{ea}s (Brasil)",
+            Lang::Fr => "Fran\u{e7}ais",
         }
     }
 
@@ -61,6 +69,8 @@ impl Lang {
         match id & 0x3FF {
             0x10 => Lang::It,
             0x0A => Lang::Es,
+            0x16 => Lang::Pt,
+            0x0C => Lang::Fr,
             _ => Lang::En,
         }
     }
@@ -85,10 +95,14 @@ type Table = HashMap<&'static str, &'static str>;
 fn table(l: Lang) -> Option<&'static Table> {
     static IT: OnceLock<Table> = OnceLock::new();
     static ES: OnceLock<Table> = OnceLock::new();
+    static PT: OnceLock<Table> = OnceLock::new();
+    static FR: OnceLock<Table> = OnceLock::new();
     match l {
         Lang::En => None,
         Lang::It => Some(IT.get_or_init(|| it::TEXTS.iter().copied().collect())),
         Lang::Es => Some(ES.get_or_init(|| es::TEXTS.iter().copied().collect())),
+        Lang::Pt => Some(PT.get_or_init(|| pt::TEXTS.iter().copied().collect())),
+        Lang::Fr => Some(FR.get_or_init(|| fr::TEXTS.iter().copied().collect())),
     }
 }
 
@@ -142,7 +156,9 @@ fn fill(text: &str, args: &[&dyn Display]) -> String {
 
 /// "1 project", "3 projects": the number and the word in the right form (pass both through `t`).
 pub fn count(n: usize, one: &str, many: &str) -> String {
-    format!("{} {}", n, if n == 1 { one } else { many })
+    // French uses the singular for 0 as well
+    let single = n == 1 || (n == 0 && lang() == Lang::Fr);
+    format!("{} {}", n, if single { one } else { many })
 }
 
 #[cfg(test)]
@@ -194,11 +210,16 @@ mod tests {
         let sources = [
             include_str!("lib.rs"),
             include_str!("ui.rs"),
+            include_str!("ui/grid.rs"),
             include_str!("dialogs.rs"),
             include_str!("http.rs"),
             include_str!("main.rs"),
             include_str!("categories.rs"),
             include_str!("search.rs"),
+            include_str!("thumbs.rs"),
+            include_str!("covers.rs"),
+            include_str!("libretro.rs"),
+            include_str!("steamgriddb.rs"),
         ];
         let mut keys: Vec<String> = sources.iter().flat_map(|s| keys_in(s)).collect();
         keys.sort();
@@ -216,7 +237,7 @@ mod tests {
     fn every_text_is_translated() {
         let keys = all_keys();
         assert!(keys.len() > 100, "the scan found only {} texts", keys.len());
-        for l in [Lang::It, Lang::Es] {
+        for l in [Lang::It, Lang::Es, Lang::Pt, Lang::Fr] {
             let t = table(l).unwrap();
             let missing: Vec<&String> = keys.iter().filter(|k| !t.contains_key(k.as_str())).collect();
             assert!(missing.is_empty(), "{:?}: {} missing:\n{}", l, missing.len(), missing.iter().map(|m| format!("{:?}", m)).collect::<Vec<_>>().join("\n"));
@@ -226,7 +247,7 @@ mod tests {
     #[test]
     fn no_translation_is_left_over_or_empty() {
         let keys = all_keys();
-        for l in [Lang::It, Lang::Es] {
+        for l in [Lang::It, Lang::Es, Lang::Pt, Lang::Fr] {
             for (k, v) in table(l).unwrap().iter() {
                 assert!(keys.iter().any(|x| x == k), "{:?}: no code uses {:?}", l, k);
                 assert!(!v.trim().is_empty(), "{:?}: empty translation of {:?}", l, k);
@@ -238,7 +259,7 @@ mod tests {
     fn translations_keep_their_values() {
         // the same number of {} and the same line breaks as the English text
         let holes = |s: &str| s.matches("{}").count() + s.matches("{0}").count() + s.matches("{1}").count() + s.matches("{2}").count() + s.matches("{3}").count();
-        for l in [Lang::It, Lang::Es] {
+        for l in [Lang::It, Lang::Es, Lang::Pt, Lang::Fr] {
             for (k, v) in table(l).unwrap().iter() {
                 assert_eq!(holes(k), holes(v), "{:?}: values differ in {:?}", l, k);
                 assert_eq!(k.matches('\n').count(), v.matches('\n').count(), "{:?}: line breaks differ in {:?}", l, k);
@@ -268,6 +289,10 @@ mod tests {
         assert_eq!(Lang::from_langid(0x0810), Lang::It); // it-CH
         assert_eq!(Lang::from_langid(0x0C0A), Lang::Es); // es-ES
         assert_eq!(Lang::from_langid(0x080A), Lang::Es); // es-MX
+        assert_eq!(Lang::from_langid(0x0416), Lang::Pt); // pt-BR
+        assert_eq!(Lang::from_langid(0x0816), Lang::Pt); // pt-PT
+        assert_eq!(Lang::from_langid(0x040C), Lang::Fr); // fr-FR
+        assert_eq!(Lang::from_langid(0x0C0C), Lang::Fr); // fr-CA
         assert_eq!(Lang::from_langid(0x0409), Lang::En);
         assert_eq!(Lang::from_langid(0x0407), Lang::En); // German: no translation, English
         assert_eq!(Lang::from_code("IT"), Some(Lang::It));

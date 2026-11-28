@@ -3,8 +3,8 @@
 1 24 "app.manifest"
 
 1 VERSIONINFO
- FILEVERSION 3,3,0,0
- PRODUCTVERSION 3,3,0,0
+ FILEVERSION 3,4,0,0
+ PRODUCTVERSION 3,4,0,0
  FILEOS 0x4
  FILETYPE 0x1
 BEGIN
@@ -14,11 +14,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "KingpinZero"
       VALUE "FileDescription", "KZ Release Tracker"
-      VALUE "FileVersion", "3.3.0"
+      VALUE "FileVersion", "3.4.0"
       VALUE "InternalName", "KZReleaseTracker"
       VALUE "OriginalFilename", "KZReleaseTracker.exe"
       VALUE "ProductName", "KZ Release Tracker"
-      VALUE "ProductVersion", "3.3.0"
+      VALUE "ProductVersion", "3.4.0"
       VALUE "LegalCopyright", "MIT License. (c) 2026 santosasarno-code; modifications (c) 2026 KingpinZero"
     END
   END

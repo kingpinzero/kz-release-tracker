@@ -79,7 +79,7 @@ impl WinHttpNet {
         }
     }
 
-    fn get(&self, host: &str, port: u16, secure: bool, path: &str, headers: &str) -> Result<Response, GitHubError> {
+    fn get(&self, host: &str, port: u16, secure: bool, path: &str, headers: &str, max_body: usize) -> Result<Response, GitHubError> {
         if self.session.is_null() {
             return Err(GitHubError::Network(t("Network error: could not start WinHTTP.").into()));
         }
@@ -114,7 +114,7 @@ impl WinHttpNet {
                     break;
                 }
                 body.extend_from_slice(&chunk[..read as usize]);
-                if body.len() > MAX_BODY {
+                if body.len() > max_body {
                     return Err(GitHubError::Other(t("The server's answer was too large.").into()));
                 }
             }
@@ -131,13 +131,33 @@ impl Drop for WinHttpNet {
     }
 }
 
+impl WinHttpNet {
+    fn json_get(&self, url: &str, extra_headers: &str) -> Result<Value, GitHubError> {
+        let (secure, host, port, path) = split_url(url).ok_or_else(|| GitHubError::Other(t("Not a valid web address.").into()))?;
+        let r = self.get(&host, port, secure, &path, &format!("Accept: application/json\r\nUser-Agent: {}\r\n{}", user_agent(), extra_headers), MAX_BODY)?;
+        let keyed = !extra_headers.is_empty();
+        match r.status {
+            200..=299 => serde_json::from_slice(&r.body)
+                .map_err(|_| GitHubError::Other(t("Unexpected answer (not JSON). This does not look like a GitLab or Gitea/Forgejo server.").into())),
+            404 => Err(GitHubError::not_found()),
+            401 | 403 if keyed => Err(GitHubError::Other(t("SteamGridDB rejected the API key. Check it in Settings.").into())),
+            401 | 403 => Err(GitHubError::Other(tr!(
+                "The server asks for a sign-in (HTTP {}). Only public repositories work, and tokens are not supported for this host.",
+                r.status
+            ))),
+            429 => Err(GitHubError::Other(t("The server is rate-limiting requests (429). Try again later.").into())),
+            s => Err(GitHubError::Other(tr!("The server returned HTTP {}.", s))),
+        }
+    }
+}
+
 impl Net for WinHttpNet {
     fn api_get(&self, path: &str, token: &str) -> Result<Value, GitHubError> {
         let mut headers = format!("Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\nUser-Agent: {}\r\n", user_agent());
         if !token.is_empty() {
             headers.push_str(&format!("Authorization: Bearer {}\r\n", token));
         }
-        let r = self.get("api.github.com", INTERNET_DEFAULT_HTTPS_PORT, true, path, &headers)?;
+        let r = self.get("api.github.com", INTERNET_DEFAULT_HTTPS_PORT, true, path, &headers, MAX_BODY)?;
         if let Some(n) = r.remaining.as_deref().and_then(|s| s.trim().parse::<i64>().ok()) {
             self.rate.store(n, Ordering::Relaxed);
         }
@@ -157,7 +177,7 @@ impl Net for WinHttpNet {
 
     fn feed_get(&self, owner: &str, repo: &str) -> Result<String, GitHubError> {
         let path = format!("/{}/{}/releases.atom", owner, repo);
-        let r = self.get("github.com", INTERNET_DEFAULT_HTTPS_PORT, true, &path, &format!("User-Agent: {}\r\nAccept: application/atom+xml, application/xml;q=0.9, */*;q=0.8\r\n", user_agent()))?;
+        let r = self.get("github.com", INTERNET_DEFAULT_HTTPS_PORT, true, &path, &format!("User-Agent: {}\r\nAccept: application/atom+xml, application/xml;q=0.9, */*;q=0.8\r\n", user_agent()), MAX_BODY)?;
         match r.status {
             200..=299 => Ok(String::from_utf8_lossy(&r.body).into_owned()),
             404 => Err(GitHubError::not_found()),
@@ -167,17 +187,23 @@ impl Net for WinHttpNet {
     }
 
     fn http_json(&self, url: &str) -> Result<Value, GitHubError> {
+        self.json_get(url, "")
+    }
+
+    fn http_json_auth(&self, url: &str, bearer: &str) -> Result<Value, GitHubError> {
+        // the key goes to SteamGridDB and nowhere else
+        if !url.starts_with("https://www.steamgriddb.com/api/") || bearer.is_empty() || bearer.contains(['\r', '\n']) {
+            return Err(GitHubError::Other(t("Not a valid web address.").into()));
+        }
+        self.json_get(url, &format!("Authorization: Bearer {}\r\n", bearer))
+    }
+
+    fn http_bytes(&self, url: &str, max: usize) -> Result<Vec<u8>, GitHubError> {
         let (secure, host, port, path) = split_url(url).ok_or_else(|| GitHubError::Other(t("Not a valid web address.").into()))?;
-        let r = self.get(&host, port, secure, &path, &format!("Accept: application/json\r\nUser-Agent: {}\r\n", user_agent()))?;
+        let r = self.get(&host, port, secure, &path, &format!("Accept: image/png, image/jpeg;q=0.9, */*;q=0.1\r\nUser-Agent: {}\r\n", user_agent()), max)?;
         match r.status {
-            200..=299 => serde_json::from_slice(&r.body)
-                .map_err(|_| GitHubError::Other(t("Unexpected answer (not JSON). This does not look like a GitLab or Gitea/Forgejo server.").into())),
+            200..=299 => Ok(r.body),
             404 => Err(GitHubError::not_found()),
-            401 | 403 => Err(GitHubError::Other(tr!(
-                "The server asks for a sign-in (HTTP {}). Only public repositories work, and tokens are not supported for this host.",
-                r.status
-            ))),
-            429 => Err(GitHubError::Other(t("The server is rate-limiting requests (429). Try again later.").into())),
             s => Err(GitHubError::Other(tr!("The server returned HTTP {}.", s))),
         }
     }

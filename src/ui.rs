@@ -1,5 +1,7 @@
 //! The main window: toolbar, list view, status bar, dark/light theme, DPI scaling.
 
+mod grid;
+
 use crate::dialogs;
 use crate::http::WinHttpNet;
 use crate::winutil::*;
@@ -42,7 +44,11 @@ pub const ID_SYSTEM: i32 = 117;
 pub const ID_SEARCH: i32 = 118;
 pub const ID_SEEN_ALL: i32 = 119;
 pub const ID_LANG: i32 = 120;
+pub const ID_VIEW: i32 = 121;
+pub const ID_GRID: i32 = 122;
 const TIMER_PENCIL: usize = 77;
+const TIMER_COVER: usize = 78;
+const COVER_DELAY_MS: u128 = 450; // the mouse must rest this long on a row before its cover appears
 const G_EDIT: u16 = 0xE70F;
 // popup menu ids
 const M_OPEN: u32 = 201;
@@ -53,6 +59,10 @@ const M_RESET: u32 = 205;
 const M_PRE: u32 = 206;
 const M_REMOVE: u32 = 207;
 const M_COPY: u32 = 208;
+const M_COVER: u32 = 209;
+const M_COVER_CLEAR: u32 = 210;
+const M_COVER_FIND: u32 = 211;
+const M_COVER_PICK_BASE: u32 = 4000; // + index in the list of versions offered
 const M_CAT_NONE: u32 = 230;
 const M_TAB_DELETE: u32 = 232;
 const M_CAT_PROMPT: u32 = 233;
@@ -91,6 +101,8 @@ const G_SEARCH: u16 = 0xE721;
 const G_MOON: u16 = 0xE708;
 const G_SUN: u16 = 0xE706;
 const G_NEON: u16 = 0xE945; // lightning bolt
+const G_GRID: u16 = 0xE80A; // four squares
+const G_LIST: u16 = 0xE8FD; // bulleted list
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -167,6 +179,7 @@ struct Ctl {
     combo: HWND,
     tabs: HWND,
     list: HWND,
+    grid: HWND,
     header: HWND,
     status: HWND,
     tip: HWND,
@@ -202,6 +215,45 @@ pub enum Job {
     Search { query: String, hits: Vec<SearchHit>, problems: Vec<String> },
     Added(Result<Added, String>),
     Checked { results: Vec<(String, Option<Release>, Option<String>)>, rate: Option<i64> },
+    /// One picture arrived (project key, the picture).
+    Thumb(String, Pixmap),
+    /// The picture download is over.
+    ThumbsDone { ok: usize, missing: usize },
+    /// A search for covers is over.
+    Covers(CoverReport),
+    /// The look for a newer version of this app is over (None = up to date or no answer).
+    AppUpdate(Option<Release>),
+}
+
+/// What a search for covers found, for the status line (or the menu of versions to choose from).
+#[derive(Default)]
+pub struct CoverReport {
+    found: Vec<String>, // keys of the projects that got a cover
+    already: usize,
+    no_system: usize,
+    not_found: usize,
+    failed: usize,
+    first_error: Option<String>,
+    /// The name of the project, when the search was for one project.
+    single: Option<String>,
+    /// Versions to choose from: project key, name, and the label and source of each.
+    choose: Option<(String, String, Vec<(String, CoverSource)>)>,
+}
+
+/// Where a cover can be had.
+#[derive(Clone)]
+enum CoverSource {
+    /// A file of a Libretro archive (archive, file name).
+    Libretro(&'static str, String),
+    /// The grids of a SteamGridDB game.
+    Grid(u64),
+}
+
+fn fetch_source(net: &WinHttpNet, key: &str, src: &CoverSource) -> Result<Vec<u8>, GitHubError> {
+    match src {
+        CoverSource::Libretro(system, file) => download_cover(net, system, file),
+        CoverSource::Grid(id) => download_grid(net, key, *id),
+    }
 }
 
 pub struct App {
@@ -229,6 +281,21 @@ pub struct App {
     entry_frame: Cell<RECT>,
     neon: Cell<bool>,                    // the Neon theme (dark is also set then)
     fx_cache: RefCell<std::collections::HashMap<String, Pixmap>>, // shapes already computed
+    thumbs: RefCell<std::collections::HashMap<String, Pixmap>>, // pictures by project key
+    thumbs_tried: RefCell<std::collections::HashSet<String>>,   // projects already tried this run
+    covers: RefCell<std::collections::HashMap<String, Option<Pixmap>>>, // covers by project key (None = none)
+    cover_wnd: Cell<HWND>,                // the popup that shows a cover
+    cover_row: Cell<isize>,               // the row the mouse rests on (-1 = none)
+    cover_since: Cell<Option<std::time::Instant>>,
+    cover_shown: Cell<bool>,
+    cover_cache_key: RefCell<String>,     // fx_cache key of the picture the popup shows
+    cover_busy: Cell<bool>,               // a search for covers is running
+    grid_mode: Cell<bool>,                // the grid is shown instead of the list
+    grid_scroll: Cell<i32>,               // how far the grid is scrolled, in pixels
+    grid_hot: Cell<isize>,                // the tile under the mouse
+    grid_focus: Cell<isize>,              // the tile with the keyboard focus
+    grid_anchor: Cell<isize>,             // where a Shift selection starts
+    cover_card: RefCell<Option<(String, String, Rgb)>>, // name, system and colour of the card shown when there is no cover
     row_il: Cell<isize>,                 // image list that sets the height of the list rows (Neon)
     list_rect: Cell<RECT>,               // where the list is, for the rounded panel around it (Neon)
     cat_filter: RefCell<Option<String>>, // the selected tab: None = All
@@ -238,7 +305,7 @@ pub struct App {
 }
 
 fn null_ctl() -> Ctl {
-    Ctl { label: null_mut(), entry: null_mut(), combo: null_mut(), tabs: null_mut(), list: null_mut(), header: null_mut(), status: null_mut(), tip: null_mut() }
+    Ctl { label: null_mut(), entry: null_mut(), combo: null_mut(), tabs: null_mut(), list: null_mut(), grid: null_mut(), header: null_mut(), status: null_mut(), tip: null_mut() }
 }
 
 fn data_file() -> PathBuf {
@@ -371,6 +438,7 @@ impl App {
         set_lang(language);
         let sort_col = data.settings.sort_col.clone();
         let sort_asc = data.settings.sort_asc;
+        let grid_view = data.settings.grid_view;
         App {
             hinst,
             hwnd: Cell::new(null_mut()),
@@ -396,6 +464,21 @@ impl App {
             entry_frame: Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
             neon: Cell::new(neon),
             fx_cache: RefCell::new(std::collections::HashMap::new()),
+            thumbs: RefCell::new(std::collections::HashMap::new()),
+            thumbs_tried: RefCell::new(std::collections::HashSet::new()),
+            covers: RefCell::new(std::collections::HashMap::new()),
+            cover_wnd: Cell::new(null_mut()),
+            cover_row: Cell::new(-1),
+            cover_since: Cell::new(None),
+            cover_shown: Cell::new(false),
+            cover_cache_key: RefCell::new(String::new()),
+            cover_busy: Cell::new(false),
+            grid_mode: Cell::new(grid_view),
+            grid_scroll: Cell::new(0),
+            grid_hot: Cell::new(-1),
+            grid_focus: Cell::new(-1),
+            grid_anchor: Cell::new(-1),
+            cover_card: RefCell::new(None),
             row_il: Cell::new(0),
             list_rect: Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }),
             cat_filter: RefCell::new(None),
@@ -525,7 +608,26 @@ impl App {
             );
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as isize);
             let header = SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND;
-            self.ctl.set(Ctl { label, entry, combo, tabs, list, header, status, tip });
+            let grid = {
+                let class = w("KZ_Grid");
+                let wc = WNDCLASSEXW {
+                    cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                    style: CS_DBLCLKS,
+                    lpfnWndProc: Some(grid::grid_proc),
+                    cbClsExtra: 0,
+                    cbWndExtra: 0,
+                    hInstance: hi,
+                    hIcon: null_mut(),
+                    hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                    hbrBackground: null_mut(),
+                    lpszMenuName: null(),
+                    lpszClassName: class.as_ptr(),
+                    hIconSm: null_mut(),
+                };
+                RegisterClassExW(&wc);
+                CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | WS_VSCROLL, 0, 0, 10, 10, hwnd, ID_GRID as usize as HMENU, hi, null())
+            };
+            self.ctl.set(Ctl { label, entry, combo, tabs, list, grid, header, status, tip });
             SendMessageW(combo, CB_SETCUEBANNER, 0, w(t("Category (optional)")).as_ptr() as isize);
             SendMessageW(combo, CB_LIMITTEXT, MAX_CATEGORY_LEN, 0);
             windows_sys::Win32::UI::Shell::SetWindowSubclass(tabs, Some(tabs_sub), 3, 0);
@@ -554,7 +656,7 @@ impl App {
             ti.uId = GetDlgItem(hwnd, ID_THEME) as usize;
             ti.lpszText = -1isize as *mut u16; // LPSTR_TEXTCALLBACK
             SendMessageW(tip, TTM_ADDTOOLW, 0, &ti as *const TTTOOLINFOW as isize);
-            for id in [ID_LANG, ID_EXPORT, ID_IMPORT] {
+            for id in [ID_LANG, ID_EXPORT, ID_IMPORT, ID_VIEW] {
                 ti.uId = GetDlgItem(hwnd, id) as usize;
                 SendMessageW(tip, TTM_ADDTOOLW, 0, &ti as *const TTTOOLINFOW as isize);
             }
@@ -564,6 +666,7 @@ impl App {
             self.refresh_categories();
             self.render();
             self.layout();
+            self.apply_view(false);
         }
     }
 
@@ -607,6 +710,7 @@ impl App {
             }
             let dark = self.dark.get();
             SendMessageW(c.list, LVM_SETBKCOLOR, 0, p.field as isize);
+            self.grid_invalidate();
             SendMessageW(c.list, LVM_SETTEXTCOLOR, 0, p.fg as isize);
             SendMessageW(c.list, LVM_SETTEXTBKCOLOR, 0, p.field as isize);
             SetWindowTheme(c.list, w(if dark { "DarkMode_Explorer" } else { "Explorer" }).as_ptr(), null());
@@ -633,7 +737,8 @@ impl App {
             return;
         }
         let old = self.row_il.get();
-        let new = if self.neon.get() { ImageList_Create(1, self.s(34), ILC_COLOR32, 1, 1) } else { 0 };
+        // taller rows in Neon, and whenever pictures are shown
+        let new = if self.neon.get() || self.thumbs_on() { ImageList_Create(1, self.s(34), ILC_COLOR32, 1, 1) } else { 0 };
         SendMessageW(c.list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, new);
         self.row_il.set(new);
         if old != 0 {
@@ -795,11 +900,13 @@ impl App {
             }
             let top = y3 + if tabs_h > 0 { tabs_h + self.s(4) } else { 0 };
             mv(c.list, m, top, cw - 2 * m, ch - top - status_h - self.s(2));
+            mv(c.grid, m, top, cw - 2 * m, ch - top - status_h - self.s(2));
             let tsz = self.s(28);
             mv(GetDlgItem(hwnd, ID_THEME), cw - m - tsz, ch - status_h + (status_h - tsz) / 2, tsz, tsz);
             let lang_w = self.s(44);
             mv(GetDlgItem(hwnd, ID_LANG), cw - m - tsz - gap - lang_w, ch - status_h + (status_h - tsz) / 2, lang_w, tsz);
-            mv(c.status, m, ch - status_h, cw - 2 * m - tsz - gap - lang_w - gap, status_h);
+            mv(GetDlgItem(hwnd, ID_VIEW), cw - m - tsz - gap - lang_w - gap - tsz, ch - status_h + (status_h - tsz) / 2, tsz, tsz);
+            mv(c.status, m, ch - status_h, cw - 2 * m - tsz - gap - lang_w - gap - tsz - gap, status_h);
             if !batch.is_null() {
                 EndDeferWindowPos(batch);
             }
@@ -809,8 +916,10 @@ impl App {
             if self.neon.get() && lw > 0 && lh > 0 {
                 let e = 2 * self.s(11);
                 SetWindowRgn(c.list, CreateRoundRectRgn(0, 0, lw + 1, lh + 1, e, e), 1);
+                SetWindowRgn(c.grid, CreateRoundRectRgn(0, 0, lw + 1, lh + 1, e, e), 1);
             } else {
                 SetWindowRgn(c.list, null_mut(), 1);
+                SetWindowRgn(c.grid, null_mut(), 1);
             }
             let g = self.s(10);
             InvalidateRect(hwnd, &RECT { left: m - g, top: top - g, right: m + lw + g, bottom: top + lh + g }, 1);
@@ -943,6 +1052,7 @@ impl App {
             InvalidateRect(c.tabs, null(), 1); // the badges follow the data
             self.suppress.set(false);
             self.apply_columns();
+            self.grid_update_scroll();
         }
     }
 
@@ -1183,9 +1293,74 @@ impl App {
         });
     }
 
+    /// Once a day at most, quietly look whether a newer version of this app is out.
+    fn app_update_check(&self) {
+        let today = today_ymd();
+        {
+            let mut d = self.data.borrow_mut();
+            if d.settings.no_app_update_check || d.settings.app_update_checked == today {
+                return;
+            }
+            d.settings.app_update_checked = today;
+        }
+        self.persist();
+        let net = self.net.clone();
+        let target = self.hwnd.get() as usize;
+        std::thread::spawn(move || {
+            let found = newer_app_release(&*net, APP_VERSION).ok().flatten();
+            post_job(target, Job::AppUpdate(found));
+        });
+    }
+
+    /// Tell about a newer version, once per version.
+    fn on_app_update(&self, found: Option<Release>) {
+        let Some(r) = found else { return };
+        if self.data.borrow().settings.app_update_told == r.tag {
+            return;
+        }
+        self.data.borrow_mut().settings.app_update_told = r.tag.clone();
+        self.persist();
+        let version = r.tag.trim_start_matches(['v', 'V']).to_string();
+        if !self.busy.get() {
+            self.set_status(&tr!("A new version of {} is out: {}.", APP_NAME, version));
+        }
+        let msg = tr!("A new version of {} is available: {} (you have {}).\n\nOpen the download page?", APP_NAME, version, APP_VERSION);
+        if message_box(self.hwnd.get(), &msg, MB_YESNO | MB_ICONINFORMATION) == IDYES {
+            let url = if r.url.starts_with("https://github.com/") { r.url.clone() } else { format!("{}/releases/latest", REPO_URL) };
+            shell_open(&url);
+        }
+    }
+
     fn on_job(&self, job: Job) {
+        // pictures arrive on their own, while other work may be going on: they must not end it
+        let job = match job {
+            Job::Thumb(key, pm) => {
+                self.thumbs.borrow_mut().insert(key, pm);
+                unsafe {
+                    InvalidateRect(self.ctl.get().list, null(), 0);
+                }
+                return;
+            }
+            Job::ThumbsDone { ok, missing } => {
+                if ok + missing > 0 && !self.busy.get() {
+                    self.set_status(&tr!("Pictures: {} downloaded, {} without one.", ok, missing));
+                }
+                self.refresh_thumbs(); // projects added while this ran
+                return;
+            }
+            Job::Covers(r) => {
+                self.on_covers(r);
+                return;
+            }
+            Job::AppUpdate(r) => {
+                self.on_app_update(r);
+                return;
+            }
+            other => other,
+        };
         self.set_busy(false, None);
         match job {
+            Job::Thumb(..) | Job::ThumbsDone { .. } | Job::Covers(_) | Job::AppUpdate(_) => {} // handled above
             Job::Search { query, hits, problems } => {
                 if hits.is_empty() {
                     self.set_status(t("Nothing found."));
@@ -1257,6 +1432,7 @@ impl App {
                     self.sync_combo_with_tab();
                 }
                 self.render();
+                self.refresh_thumbs();
                 self.set_status(&msg);
                 if let Some(e) = cat_error {
                     message_box(self.hwnd.get(), &tr!("{}\nThe project was added without a category.", e), MB_OK | MB_ICONINFORMATION);
@@ -1346,6 +1522,8 @@ impl App {
             Lang::En => Flag::Uk,
             Lang::It => Flag::Italy,
             Lang::Es => Flag::Spain,
+            Lang::Pt => Flag::Brazil,
+            Lang::Fr => Flag::France,
         };
         let pm = cache.entry(key).or_insert_with(|| render_flag(flag, w.max(1) as usize, h.max(1) as usize, self.s(3) as f32));
         blend_pixmap(hdc, x, y, pm);
@@ -1447,7 +1625,117 @@ impl App {
             InvalidateRect(c.tabs, null(), 1);
             InvalidateRect(c.list, null(), 1);
             InvalidateRect(c.header, null(), 1);
+            self.grid_invalidate();
             InvalidateRect(hwnd, null(), 1);
+        }
+    }
+
+    // ------------------------------------------------------------------ thumbnails
+    fn thumbs_on(&self) -> bool {
+        self.data.borrow().settings.thumbnails
+    }
+
+    fn thumb_dir(&self) -> PathBuf {
+        self.data_path.parent().map(|p| p.join("thumbs")).unwrap_or_else(|| PathBuf::from("thumbs"))
+    }
+
+    /// Side of the square a picture is drawn in: the row, less a small margin.
+    fn thumb_side(&self) -> i32 {
+        self.s(34) - self.s(8)
+    }
+
+    /// Load the pictures already kept on disk and download the missing ones in the background (a few at
+    /// a time). Each project is tried once per run; a picture that is not found is just left out.
+    pub fn refresh_thumbs(&self) {
+        if !self.thumbs_on() {
+            return;
+        }
+        let dir = self.thumb_dir();
+        let mut todo: Vec<Project> = Vec::new();
+        {
+            let data = self.data.borrow();
+            let mut loaded = self.thumbs.borrow_mut();
+            let mut tried = self.thumbs_tried.borrow_mut();
+            for p in &data.projects {
+                let key = project_key(p);
+                if loaded.contains_key(&key) {
+                    continue;
+                }
+                if let Some(pm) = std::fs::read(dir.join(cache_name(&key))).ok().and_then(|b| from_cache(&b)) {
+                    loaded.insert(key, pm);
+                } else if tried.insert(key) {
+                    todo.push(p.clone());
+                }
+            }
+        }
+        unsafe {
+            InvalidateRect(self.ctl.get().list, null(), 0);
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let net = self.net.clone();
+        let target = self.hwnd.get() as usize;
+        std::thread::spawn(move || {
+            use std::sync::atomic::AtomicUsize;
+            use std::sync::Arc;
+            let todo = Arc::new(todo);
+            let next = Arc::new(AtomicUsize::new(0));
+            let ok = Arc::new(AtomicUsize::new(0));
+            let workers: Vec<_> = (0..todo.len().min(4))
+                .map(|_| {
+                    let (todo, next, ok, net, dir) = (todo.clone(), next.clone(), ok.clone(), net.clone(), dir.clone());
+                    std::thread::spawn(move || loop {
+                        let i = next.fetch_add(1, Ordering::SeqCst);
+                        let Some(p) = todo.get(i) else { break };
+                        if let Ok(pm) = fetch_thumb(&*net, p) {
+                            let key = project_key(p);
+                            let _ = std::fs::create_dir_all(&dir);
+                            let _ = std::fs::write(dir.join(cache_name(&key)), to_cache(&pm));
+                            ok.fetch_add(1, Ordering::SeqCst);
+                            post_job(target, Job::Thumb(key, pm));
+                        }
+                    })
+                })
+                .collect();
+            for w in workers {
+                let _ = w.join();
+            }
+            let done = ok.load(Ordering::SeqCst);
+            post_job(target, Job::ThumbsDone { ok: done, missing: todo.len() - done });
+        });
+    }
+
+    /// The setting was changed in the dialog: row height, pictures and layout follow.
+    pub fn thumbs_setting_changed(&self) {
+        unsafe {
+            self.apply_row_height();
+            self.refresh_thumbs();
+            let c = self.ctl.get();
+            InvalidateRect(c.list, null(), 1);
+            self.layout();
+        }
+    }
+
+    /// The picture of a row (or an empty rounded square while it is not there).
+    unsafe fn draw_thumb(&self, hdc: HDC, row: isize, left: i32, top: i32, side: i32) {
+        let key = {
+            let (d, v) = (self.data.borrow(), self.view.borrow());
+            v.get(row as usize).and_then(|&i| d.projects.get(i)).map(project_key)
+        };
+        let Some(key) = key else { return };
+        let loaded = self.thumbs.borrow();
+        if let Some(src) = loaded.get(&key) {
+            let mut cache = self.fx_cache.borrow_mut();
+            if cache.len() > 400 {
+                cache.clear();
+            }
+            let pm = cache.entry(format!("thumb:{}:{}", key, side)).or_insert_with(|| fit_square(src, side as usize));
+            blend_pixmap(hdc, left, top, pm);
+        } else {
+            let p = self.pal();
+            let st = Style { fill: Some((rgb(p.sub_fg), 0.14)), ..Default::default() };
+            self.neon_box(hdc, RECT { left, top, right: left + side, bottom: top + side }, 0, side * 16 / 100, &st);
         }
     }
 
@@ -1511,6 +1799,20 @@ impl App {
     }
 
     fn rename_selected(&self) {
+        if self.grid_mode.get() {
+            // no inline editor in the grid: a small window asks for the name
+            let keys = self.selected_keys();
+            if keys.len() != 1 {
+                self.set_status(t("Select one project to rename."));
+                return;
+            }
+            let current = self.data.borrow().projects.iter().find(|p| project_key(p) == keys[0]).map(display_name).unwrap_or_default();
+            if let Some(text) = dialogs::show_name_prompt(self, t("Rename"), t("New name"), &current) {
+                *self.pending_rename.borrow_mut() = Some((keys[0].clone(), text));
+                self.apply_pending_rename();
+            }
+            return;
+        }
         unsafe {
             let c = self.ctl.get();
             let i = SendMessageW(c.list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
@@ -1603,6 +1905,7 @@ impl App {
         self.persist();
         self.refresh_categories();
         self.render();
+        self.refresh_thumbs();
         self.set_status(&tr!("{} Click \"Check for updates\" to refresh them.", msg));
     }
 
@@ -1643,6 +1946,10 @@ impl App {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             add(M_RENAME, t("Rename...\tF2"), if sel.len() == 1 { 0 } else { MF_GRAYED });
             add(M_RESET, t("Reset name"), if sel.iter().any(|s| s.1) { 0 } else { MF_GRAYED });
+            let has_cover = sel.len() == 1 && self.first_selected().is_some_and(|p| self.cover_path(&project_key(&p)).is_file());
+            add(M_COVER, t("Set cover..."), if sel.len() == 1 { 0 } else { MF_GRAYED });
+            add(M_COVER_CLEAR, t("Remove cover"), if has_cover { 0 } else { MF_GRAYED });
+            add(M_COVER_FIND, t("Find covers online"), if self.cover_busy.get() { MF_GRAYED } else { 0 });
             add(M_PRE, t("Include pre-releases"), if sel[0].0 { MF_CHECKED } else { 0 });
             // Category > every known category, "No category", "New category..."
             let cats = self.categories();
@@ -1672,6 +1979,9 @@ impl App {
             M_SEEN => self.mark_seen(),
             M_RENAME => self.rename_selected(),
             M_RESET => self.reset_names(),
+            M_COVER => self.set_cover(),
+            M_COVER_CLEAR => self.clear_cover(),
+            M_COVER_FIND => self.find_covers(),
             M_PRE => self.toggle_prerelease(),
             M_REMOVE => self.remove_selected(),
             M_CAT_NONE => self.set_category_of_selected(""),
@@ -1716,12 +2026,22 @@ impl App {
         };
         let text = button_label(id);
         // the theme button shows the theme a click leads to: Light -> moon, Dark -> bolt, Neon -> sun
-        let glyph = if id == ID_THEME { match self.next_theme() { "neon" => G_NEON, "dark" => G_MOON, _ => G_SUN } } else { glyph };
+        let glyph = if id == ID_THEME {
+            match self.next_theme() {
+                "neon" => G_NEON,
+                "dark" => G_MOON,
+                _ => G_SUN,
+            }
+        } else if id == ID_VIEW {
+            if self.grid_mode.get() { G_LIST } else { G_GRID }
+        } else {
+            glyph
+        };
         let disabled = dis.itemState & ODS_DISABLED != 0;
         let pressed = dis.itemState & ODS_SELECTED != 0;
         let hdc = dis.hDC;
         let rc = dis.rcItem;
-        let flat = id == ID_THEME || id == ID_LANG; // icon only, no box
+        let flat = id == ID_THEME || id == ID_LANG || id == ID_VIEW; // icon only, no box
         // corners first get the window background, then the rounded box (Windows 11 look)
         let back = CreateSolidBrush(p.bg);
         FillRect(hdc, &rc, back);
@@ -2540,6 +2860,359 @@ impl App {
         }
     }
 
+    // ---- covers ----
+    fn cover_dir(&self) -> PathBuf {
+        self.data_path.parent().map(|p| p.join("covers")).unwrap_or_else(|| PathBuf::from("covers"))
+    }
+
+    fn cover_path(&self, key: &str) -> PathBuf {
+        self.cover_dir().join(cover_name(key))
+    }
+
+    /// The cover of a project, read from disk once (`None`: it has none).
+    fn cover_of(&self, key: &str) -> Option<Pixmap> {
+        let mut m = self.covers.borrow_mut();
+        m.entry(key.to_string()).or_insert_with(|| std::fs::read(self.cover_path(key)).ok().and_then(|b| read_cover(&b))).clone()
+    }
+
+    fn set_cover(&self) {
+        let Some(p) = self.first_selected() else {
+            self.set_status(t("Select a project first."));
+            return;
+        };
+        let hwnd = self.hwnd.get();
+        let Some(path) = open_image_dialog(hwnd) else { return };
+        let key = project_key(&p);
+        let made = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| prepare_cover(&b));
+        match made {
+            Ok(jpg) => {
+                let _ = std::fs::create_dir_all(self.cover_dir());
+                if let Err(e) = std::fs::write(self.cover_path(&key), &jpg) {
+                    message_box(hwnd, &tr!("Could not write the file:\n{}", e), MB_OK | MB_ICONERROR);
+                    return;
+                }
+                self.covers.borrow_mut().remove(&key);
+                self.fx_cache.borrow_mut().clear();
+                self.grid_invalidate();
+                self.hide_cover();
+                self.set_status(t("Cover set."));
+            }
+            Err(_) => {
+                message_box(hwnd, t("The picture could not be read."), MB_OK | MB_ICONERROR);
+            }
+        }
+    }
+
+    fn clear_cover(&self) {
+        let Some(p) = self.first_selected() else { return };
+        let key = project_key(&p);
+        let _ = std::fs::remove_file(self.cover_path(&key));
+        self.covers.borrow_mut().insert(key, None);
+        self.fx_cache.borrow_mut().clear();
+        self.grid_invalidate();
+        self.hide_cover();
+        self.set_status(t("Cover removed."));
+    }
+
+    /// The projects selected in the list.
+    fn selected_projects(&self) -> Vec<Project> {
+        let keys = self.selected_keys();
+        let d = self.data.borrow();
+        keys.iter().filter_map(|k| d.projects.iter().find(|p| &project_key(p) == k).cloned()).collect()
+    }
+
+    /// Look for the covers of the selected projects in the Libretro archive. One project: its versions
+    /// (regions) are offered to choose from. Several: sure matches only, and a cover already there stays.
+    fn find_covers(&self) {
+        if self.cover_busy.get() {
+            return;
+        }
+        let projects = self.selected_projects();
+        if projects.is_empty() {
+            self.set_status(t("Select one or more projects first."));
+            return;
+        }
+        let single = projects.len() == 1;
+        let jobs: Vec<CoverJob> = projects.iter().map(|p| CoverJob::of(p, self.cover_path(&project_key(p)).is_file())).collect();
+        self.cover_busy.set(true);
+        self.set_status(t("Looking for covers ..."));
+        let (net, dir, target) = (self.net.clone(), self.cover_dir(), self.hwnd.get() as usize);
+        let key = self.data.borrow().settings.steamgriddb_key.clone();
+        std::thread::spawn(move || {
+            let report = run_cover_search(&*net, &dir, jobs, single, &key);
+            post_job(target, Job::Covers(report));
+        });
+    }
+
+    /// A search is over: new covers are picked up, then the result is told (or the versions offered).
+    fn on_covers(&self, r: CoverReport) {
+        self.cover_busy.set(false);
+        {
+            let mut m = self.covers.borrow_mut();
+            for k in &r.found {
+                m.remove(k);
+            }
+        }
+        self.fx_cache.borrow_mut().clear();
+        self.grid_invalidate();
+        self.hide_cover();
+        if let Some((key, name, options)) = r.choose {
+            self.pick_cover_version(key, name, options);
+            return;
+        }
+        let err = r.first_error.clone().unwrap_or_default();
+        let msg = match &r.single {
+            Some(name) if !r.found.is_empty() => tr!("Cover found for {}.", name),
+            Some(name) if r.no_system > 0 => tr!("{} has no known system. Write it in the name, like (PS1), or file the project in a category named after it.", name),
+            Some(_) if r.failed > 0 => tr!("Could not get the covers: {}", err),
+            Some(name) => tr!("No cover found for {}.", name),
+            None => tr!("Covers: {} found, {} already had one, {} not found, {} without a known system, {} failed.", r.found.len(), r.already, r.not_found, r.no_system, r.failed),
+        };
+        self.set_status(&msg);
+        if r.single.is_none() && r.failed > 0 && !err.is_empty() {
+            message_box(self.hwnd.get(), &tr!("Could not get the covers: {}", err), MB_OK | MB_ICONINFORMATION);
+        }
+    }
+
+    /// A menu of the versions the archive has for one game; the one chosen is downloaded.
+    fn pick_cover_version(&self, key: String, name: String, options: Vec<(String, CoverSource)>) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            for (i, (label, _)) in options.iter().enumerate() {
+                AppendMenuW(menu, MF_STRING, (M_COVER_PICK_BASE + i as u32) as usize, w(&label.replace('&', "&&")).as_ptr());
+            }
+            let mut pt: POINT = std::mem::zeroed();
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(self.hwnd.get());
+            let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, self.hwnd.get(), null());
+            DestroyMenu(menu);
+            let Some(source) = (cmd as u32).checked_sub(M_COVER_PICK_BASE).and_then(|i| options.get(i as usize)).map(|o| o.1.clone()) else {
+                self.set_status("");
+                return;
+            };
+            self.cover_busy.set(true);
+            self.set_status(t("Looking for covers ..."));
+            let (net, dir, target) = (self.net.clone(), self.cover_dir(), self.hwnd.get() as usize);
+            let sgdb = self.data.borrow().settings.steamgriddb_key.clone();
+            std::thread::spawn(move || {
+                let mut r = CoverReport { single: Some(name), ..Default::default() };
+                match fetch_source(&*net, &sgdb, &source).and_then(|jpg| save_cover(&dir, &key, &jpg).map_err(GitHubError::Other)) {
+                    Ok(()) => r.found.push(key),
+                    Err(e) => {
+                        r.failed = 1;
+                        r.first_error = Some(e.to_string());
+                    }
+                }
+                post_job(target, Job::Covers(r));
+            });
+        }
+    }
+
+    fn hide_cover(&self) {
+        unsafe {
+            let cw = self.cover_wnd.get();
+            if !cw.is_null() && IsWindowVisible(cw) != 0 {
+                ShowWindow(cw, SW_HIDE);
+            }
+            self.cover_row.set(-1);
+            self.cover_shown.set(false);
+            KillTimer(self.hwnd.get(), TIMER_COVER);
+        }
+    }
+
+    /// The mouse moved over the list: a new row starts the wait before its cover appears.
+    unsafe fn cover_mouse(&self, x: i32, y: i32) {
+        let c = self.ctl.get();
+        let mut hti: LVHITTESTINFO = std::mem::zeroed();
+        hti.pt = POINT { x, y };
+        let row = SendMessageW(c.list, LVM_HITTEST, 0, &mut hti as *mut LVHITTESTINFO as isize);
+        if row == self.cover_row.get() {
+            return;
+        }
+        self.hide_cover();
+        if row >= 0 {
+            self.cover_row.set(row);
+            self.cover_since.set(Some(std::time::Instant::now()));
+            SetTimer(self.hwnd.get(), TIMER_COVER, 100, None);
+        }
+    }
+
+    fn cover_tick(&self) {
+        unsafe {
+            let row = self.cover_row.get();
+            if row < 0 {
+                KillTimer(self.hwnd.get(), TIMER_COVER);
+                return;
+            }
+            let c = self.ctl.get();
+            let mut pt: POINT = std::mem::zeroed();
+            GetCursorPos(&mut pt);
+            if WindowFromPoint(pt) != c.list {
+                self.hide_cover();
+                return;
+            }
+            let mut cp = pt;
+            ScreenToClient(c.list, &mut cp);
+            let mut hti: LVHITTESTINFO = std::mem::zeroed();
+            hti.pt = cp;
+            if SendMessageW(c.list, LVM_HITTEST, 0, &mut hti as *mut LVHITTESTINFO as isize) != row {
+                self.hide_cover();
+                return;
+            }
+            if !self.cover_shown.get() && self.cover_since.get().is_some_and(|t0| t0.elapsed().as_millis() >= COVER_DELAY_MS) {
+                self.show_cover(row, pt);
+            }
+        }
+    }
+
+    unsafe fn ensure_cover_window(&self) -> HWND {
+        if self.cover_wnd.get().is_null() {
+            let class = w("KZ_CoverPopup");
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: 0,
+                lpfnWndProc: Some(cover_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: self.hinst,
+                hIcon: null_mut(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: class.as_ptr(),
+                hIconSm: null_mut(),
+            };
+            RegisterClassExW(&wc);
+            let h = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
+                class.as_ptr(), null(), WS_POPUP, 0, 0, 10, 10, self.hwnd.get(), null_mut(), self.hinst, null(),
+            );
+            self.cover_wnd.set(h);
+        }
+        self.cover_wnd.get()
+    }
+
+    /// Show the cover of a row next to the mouse, inside the screen it is on. A project without a cover
+    /// shows a card with its name.
+    unsafe fn show_cover(&self, row: isize, pt: POINT) {
+        self.cover_shown.set(true);
+        let project = {
+            let (d, v) = (self.data.borrow(), self.view.borrow());
+            usize::try_from(row).ok().and_then(|r| v.get(r)).and_then(|&i| d.projects.get(i)).cloned()
+        };
+        let Some(project) = project else { return };
+        let key = project_key(&project);
+        let hw = self.ensure_cover_window();
+        if hw.is_null() {
+            return;
+        }
+        let b = self.s(2);
+        let (pw, ph) = if let Some(src) = self.cover_of(&key) {
+            // as big as it was stored (up to 256 px at 100% scale), never enlarged
+            let side = (src.w.max(src.h) as i32 * self.dpi.get() as i32 / 96).min(self.s(COVER_SIDE as i32)).max(2);
+            let ck = format!("cover:{}:{}", key, side);
+            let mut cache = self.fx_cache.borrow_mut();
+            let pm = cache.entry(ck.clone()).or_insert_with(|| fit_inside(&src, side as usize));
+            *self.cover_cache_key.borrow_mut() = ck;
+            *self.cover_card.borrow_mut() = None;
+            (pm.w as i32, pm.h as i32)
+        } else {
+            let name = display_name(&project);
+            let system = system_tag(&name).or_else(|| project.category.clone().filter(|c| system_brand(c).is_some())).unwrap_or_default();
+            let col = system_brand(&system).map(|b| b.rgb()).unwrap_or_else(|| rgb(self.pal().accent));
+            *self.cover_card.borrow_mut() = Some((name, system, col));
+            self.cover_cache_key.borrow_mut().clear();
+            (self.s(216), self.s(216))
+        };
+        let (ww, wh) = (pw + 2 * b, ph + 2 * b);
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(mon, &mut mi);
+        let wa = mi.rcWork;
+        let gap = self.s(24);
+        let mut x = pt.x + gap;
+        if x + ww > wa.right {
+            x = pt.x - gap - ww;
+        }
+        let y = (pt.y - wh / 2).min(wa.bottom - wh).max(wa.top);
+        SetWindowPos(hw, HWND_TOPMOST, x.max(wa.left), y, ww, wh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        InvalidateRect(hw, null(), 0);
+    }
+
+    /// The card of a game without a cover: its name, large, with its system, in the colour of the system.
+    unsafe fn paint_card(&self, hdc: HDC, rc: RECT, name: &str, system: &str, col: Rgb) {
+        let p = self.pal();
+        let br = CreateSolidBrush(p.bg);
+        FillRect(hdc, &rc, br);
+        DeleteObject(br as HGDIOBJ);
+        let dark = |c: u8, k: f32| (c as f32 * k) as u8;
+        let st = Style {
+            fill: Some((Rgb(dark(col.0, 0.30), dark(col.1, 0.30), dark(col.2, 0.30)), 1.0)),
+            fill_to: Some(Rgb(dark(col.0, 0.12), dark(col.1, 0.12), dark(col.2, 0.12))),
+            border: Some((col, (self.dpi.get() as f32 / 96.0 * 1.6).max(1.0))),
+            glow: Some((col, self.s(7) as f32, 0.45)),
+            ..Default::default()
+        };
+        let inner = RECT { left: rc.left + self.s(6), top: rc.top + self.s(6), right: rc.right - self.s(6), bottom: rc.bottom - self.s(6) };
+        self.neon_box(hdc, inner, 0, self.s(14), &st);
+        SetBkMode(hdc, TRANSPARENT as i32);
+        let pad = self.s(16);
+        let text_rc = RECT { left: inner.left + pad, top: inner.top + self.s(34), right: inner.right - pad, bottom: inner.bottom - self.s(18) };
+        let wide = w(name);
+        // the biggest size that fits, so a short name is large and a long one still shows whole
+        for size in [30, 26, 22, 19, 16, 13] {
+            let font = CreateFontW(-self.s(size), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, w("Segoe UI").as_ptr());
+            let old = SelectObject(hdc, font as HGDIOBJ);
+            let mut calc = text_rc;
+            DrawTextW(hdc, wide.as_ptr(), -1, &mut calc, DT_CALCRECT | DT_WORDBREAK | DT_CENTER | DT_NOPREFIX);
+            let (th, avail) = (calc.bottom - calc.top, text_rc.bottom - text_rc.top);
+            if th <= avail || size == 13 {
+                let mut at = text_rc;
+                at.top += ((avail - th) / 2).max(0);
+                SetTextColor(hdc, p.fg);
+                DrawTextW(hdc, wide.as_ptr(), -1, &mut at, DT_WORDBREAK | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+                SelectObject(hdc, old);
+                DeleteObject(font as HGDIOBJ);
+                break;
+            }
+            SelectObject(hdc, old);
+            DeleteObject(font as HGDIOBJ);
+        }
+        if !system.is_empty() {
+            let font = CreateFontW(-self.s(15), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, w("Segoe UI").as_ptr());
+            let old = SelectObject(hdc, font as HGDIOBJ);
+            SetTextColor(hdc, col.0 as u32 | (col.1 as u32) << 8 | (col.2 as u32) << 16);
+            let mut at = RECT { left: inner.left + pad, top: inner.top + self.s(10), right: inner.right - pad, bottom: inner.top + self.s(32) };
+            DrawTextW(hdc, w(system).as_ptr(), -1, &mut at, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SelectObject(hdc, old);
+            DeleteObject(font as HGDIOBJ);
+        }
+    }
+
+    unsafe fn cover_paint(&self, hwnd: HWND) {
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        let mut rc: RECT = std::mem::zeroed();
+        GetClientRect(hwnd, &mut rc);
+        let p = self.pal();
+        let card = self.cover_card.borrow().clone();
+        if let Some((name, system, col)) = card {
+            self.paint_card(hdc, rc, &name, &system, col);
+            EndPaint(hwnd, &ps);
+            return;
+        }
+        let edge = if p.neon { p.accent } else { p.border };
+        let br = CreateSolidBrush(edge);
+        FillRect(hdc, &rc, br);
+        DeleteObject(br as HGDIOBJ);
+        let b = self.s(2);
+        if let Some(pm) = self.fx_cache.borrow().get(self.cover_cache_key.borrow().as_str()) {
+            blend_pixmap(hdc, b, b, pm);
+        }
+        EndPaint(hwnd, &ps);
+    }
+
     // ---- hover pencil ----
     fn hide_pencil(&self) {
         unsafe {
@@ -2692,6 +3365,12 @@ impl App {
                                 _ => {}
                             }
                         }
+                        if col == 0 && self.thumbs_on() {
+                            let side = self.thumb_side();
+                            let left = x + if p.neon { self.s(22) } else { self.s(6) };
+                            self.draw_thumb(hdc, row as isize, left, mid - side / 2, side);
+                            tr.left = left + side + self.s(8);
+                        }
                         if p.neon && col == 4 && news {
                             let (label, detail) = match text.split_once(": ") {
                                 Some((a, b)) => (a.to_string(), b.to_string()),
@@ -2800,6 +3479,8 @@ impl App {
                 Some(t("Export"))
             } else if from == button(ID_IMPORT) {
                 Some(t("Import"))
+            } else if from == button(ID_VIEW) {
+                Some(if self.grid_mode.get() { t("List view") } else { t("Grid view") })
             } else {
                 None
             };
@@ -2928,6 +3609,7 @@ impl App {
             ID_SEEN => self.mark_seen(),
             ID_SEEN_ALL => self.mark_all_seen(),
             ID_LANG => self.show_language_menu(),
+            ID_VIEW => self.toggle_view(),
             ID_OPEN => self.open_release(),
             ID_REMOVE => self.remove_selected(),
             ID_SYSTEM => self.sort_by_system(),
@@ -2996,7 +3678,7 @@ fn post_job(target: usize, job: Job) {
     }
 }
 
-const BUTTONS: [(i32, u16); 13] = [
+const BUTTONS: [(i32, u16); 14] = [
     (ID_ADD, G_PLUS),
     (ID_CHECK, G_REFRESH),
     (ID_SEEN, G_EYE),
@@ -3010,6 +3692,7 @@ const BUTTONS: [(i32, u16); 13] = [
     (ID_EXPORT, G_EXPORT),
     (ID_IMPORT, G_IMPORT),
     (ID_LANG, G_MOON),
+    (ID_VIEW, G_GRID),
 ];
 
 /// The text on a toolbar button, in the language in use (empty for the icon-only ones).
@@ -3049,6 +3732,23 @@ fn open_file_dialog(owner: HWND) -> Option<String> {
         let mut buf = vec![0u16; 1024];
         let filter = json_filter();
         let title = w(t("Import projects (.json)"));
+        let mut ofn: OPENFILENAMEW = std::mem::zeroed();
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = owner;
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.lpstrFile = buf.as_mut_ptr();
+        ofn.nMaxFile = buf.len() as u32;
+        ofn.lpstrTitle = title.as_ptr();
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+        if GetOpenFileNameW(&mut ofn) != 0 { Some(from_wide_buf(&buf)) } else { None }
+    }
+}
+
+fn open_image_dialog(owner: HWND) -> Option<String> {
+    unsafe {
+        let mut buf = vec![0u16; 1024];
+        let filter: Vec<u16> = format!("{} (*.png, *.jpg)\0*.png;*.jpg;*.jpeg\0{} (*.*)\0*.*\0\0", t("Pictures (PNG, JPEG)"), t("All files")).encode_utf16().collect();
+        let title = w(t("Choose a cover picture"));
         let mut ofn: OPENFILENAMEW = std::mem::zeroed();
         ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
         ofn.hwndOwner = owner;
@@ -3221,7 +3921,7 @@ pub unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_SETCURSOR => {
             // hand cursor over the rename pencil, like a link
             let pc = app.pencil.get();
-            if (!pc.is_null() && wp as HWND == pc) || wp as HWND == GetDlgItem(hwnd, ID_THEME) {
+            if (!pc.is_null() && wp as HWND == pc) || wp as HWND == GetDlgItem(hwnd, ID_THEME) || wp as HWND == GetDlgItem(hwnd, ID_VIEW) {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 return 1;
             }
@@ -3244,6 +3944,10 @@ pub unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             app.pencil_tick();
             0
         }
+        WM_TIMER if wp == TIMER_COVER => {
+            app.cover_tick();
+            0
+        }
         WM_TRACKED => {
             app.after_track();
             0
@@ -3256,6 +3960,8 @@ pub unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             if app.data.borrow().settings.check_on_launch && !app.data.borrow().projects.is_empty() {
                 app.check_updates();
             }
+            app.thumbs_setting_changed();
+            app.app_update_check();
             0
         }
         WM_CLOSE => {
@@ -3270,6 +3976,134 @@ pub unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
     }
 }
 
+fn save_cover(dir: &std::path::Path, key: &str, jpg: &[u8]) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(cover_name(key)), jpg).map_err(|e| e.to_string())
+}
+
+/// The work of a search for covers, on its own thread: the lists of the Libretro archives needed (once
+/// each), a decision per project, SteamGridDB for what Libretro lacks (when a key is set), then the
+/// downloads, four at a time.
+fn run_cover_search(net: &WinHttpNet, dir: &std::path::Path, jobs: Vec<CoverJob>, single: bool, sgdb: &str) -> CoverReport {
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Mutex;
+    let have_key = !sgdb.trim().is_empty();
+    let mut lists: HashMap<&'static str, Result<Vec<String>, String>> = HashMap::new();
+    for j in jobs.iter().filter(|j| single || !j.has_cover) {
+        if let Some(sys) = j.system {
+            lists.entry(sys).or_insert_with(|| load_list(net, dir, sys).map_err(|e| e.to_string()));
+        }
+    }
+    let decisions: Vec<Decision> = jobs.iter().map(|j| decide(j, j.system.and_then(|s| lists.get(s)), single)).collect();
+    let mut rep = CoverReport { single: single.then(|| jobs[0].name.clone()), ..Default::default() };
+
+    // what to fetch for each project (the index in `jobs`), and what is left for SteamGridDB
+    let mut tasks: Vec<(usize, CoverSource)> = Vec::new();
+    let mut for_grid: Vec<usize> = Vec::new();
+    let mut settled: Vec<Option<Decision>> = Vec::new();
+    for (i, d) in decisions.into_iter().enumerate() {
+        match d {
+            Decision::Download(f) => {
+                tasks.push((i, CoverSource::Libretro(jobs[i].system.unwrap_or(""), f)));
+                settled.push(None);
+            }
+            Decision::NoSystem | Decision::NotFound if have_key && (single || !jobs[i].has_cover) => {
+                for_grid.push(i);
+                settled.push(Some(d));
+            }
+            d => settled.push(Some(d)),
+        }
+    }
+    // SteamGridDB: the exact game when its name is the same; with one project, a choice when it is not
+    let mut grid_errors: Vec<(usize, String)> = Vec::new();
+    for i in for_grid {
+        match search_games(net, sgdb, &jobs[i].title) {
+            Err(e) => grid_errors.push((i, e.to_string())),
+            Ok(games) => {
+                if let Some(g) = exact_game(&jobs[i].title, &games) {
+                    tasks.push((i, CoverSource::Grid(g.id)));
+                    settled[i] = None;
+                } else if single && !games.is_empty() {
+                    let options = games.iter().take(8).map(|g| (g.name.clone(), CoverSource::Grid(g.id))).collect();
+                    rep.choose = Some((jobs[i].key.clone(), jobs[i].name.clone(), options));
+                    settled[i] = None;
+                }
+            }
+        }
+    }
+    let results: Mutex<HashMap<usize, Result<(), String>>> = Mutex::new(HashMap::new());
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        for _ in 0..tasks.len().min(4) {
+            sc.spawn(|| loop {
+                let n = next.fetch_add(1, Ordering::SeqCst);
+                let Some((i, src)) = tasks.get(n) else { break };
+                let r = fetch_source(net, sgdb, src).map_err(|e| e.to_string()).and_then(|jpg| save_cover(dir, &jobs[*i].key, &jpg));
+                results.lock().unwrap().insert(*i, r);
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    for (i, d) in settled.into_iter().enumerate() {
+        match d {
+            None => {
+                if let Some(r) = results.get(&i) {
+                    match r {
+                        Ok(()) => rep.found.push(jobs[i].key.clone()),
+                        Err(e) => {
+                            rep.failed += 1;
+                            rep.first_error.get_or_insert_with(|| e.clone());
+                        }
+                    }
+                }
+            }
+            Some(Decision::Choose(files)) => {
+                if let Some(sys) = jobs[i].system {
+                    let options = files.into_iter().map(|f| (f.clone(), CoverSource::Libretro(sys, f))).collect();
+                    rep.choose = Some((jobs[i].key.clone(), jobs[i].name.clone(), options));
+                }
+            }
+            Some(Decision::AlreadyHad) => rep.already += 1,
+            Some(Decision::NoSystem) => rep.no_system += 1,
+            Some(Decision::NotFound) => rep.not_found += 1,
+            Some(Decision::ListFailed(e)) => {
+                rep.failed += 1;
+                if !e.is_empty() {
+                    rep.first_error.get_or_insert(e);
+                }
+            }
+            Some(Decision::Download(_)) => {}
+        }
+    }
+    for (_, e) in grid_errors {
+        // SteamGridDB did not answer: the project keeps its first verdict, and the reason is told
+        rep.failed += 1;
+        rep.first_error.get_or_insert(e);
+    }
+    rep
+}
+
+/// The window that shows a cover: it only paints, and the mouse goes through it.
+unsafe extern "system" fn cover_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let ap = APP.load(Ordering::SeqCst);
+            if ap.is_null() {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                BeginPaint(hwnd, &mut ps);
+                EndPaint(hwnd, &ps);
+            } else {
+                (*ap).cover_paint(hwnd);
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
 /// Subclass of the list view: tells the app where the mouse is (hover pencil) and hides the pencil
 /// while the list scrolls.
 unsafe extern "system" fn list_sub(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
@@ -3277,8 +4111,15 @@ unsafe extern "system" fn list_sub(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
     if !ap.is_null() {
         let app = &*ap;
         match msg {
-            WM_MOUSEMOVE => app.list_mouse_move((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32),
-            WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_KEYDOWN | WM_LBUTTONDOWN => app.hide_pencil(),
+            WM_MOUSEMOVE => {
+                let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
+                app.list_mouse_move(x, y);
+                app.cover_mouse(x, y);
+            }
+            WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_CONTEXTMENU => {
+                app.hide_pencil();
+                app.hide_cover();
+            }
             _ => {}
         }
     }

@@ -5,3 +5,5 @@ projects.json.bak
 projects.json.tmp
 *.sha256
 *.log
+thumbs/
+covers/

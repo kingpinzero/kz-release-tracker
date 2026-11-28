@@ -54,6 +54,13 @@ fn sd_round_box(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) ->
     outside + qx.max(qy).min(0.0) - r
 }
 
+/// How much of the pixel centred at `(x, y)` lies inside a `w` x `h` rounded box with corner `radius`
+/// (0 outside, 1 inside, in between on the edge). For clipping pictures to rounded corners.
+pub fn coverage_of_round_box(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+    (0.5 - sd_round_box(x, y, w / 2.0, h / 2.0, w / 2.0, h / 2.0, r)).clamp(0.0, 1.0)
+}
+
 fn mix(a: Rgb, b: Rgb, t: f32) -> [f32; 3] {
     let f = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t) / 255.0;
     [f(a.0, b.0), f(a.1, b.1), f(a.2, b.2)]
@@ -117,6 +124,8 @@ pub enum Flag {
     Uk,
     Italy,
     Spain,
+    Brazil,
+    France,
 }
 
 /// The colour of a flag at a point, `(u, v)` each from 0 to 1 across the flag.
@@ -127,6 +136,28 @@ fn flag_colour(flag: Flag, u: f32, v: f32) -> Rgb {
             1 => Rgb(255, 255, 255),
             _ => Rgb(206, 43, 55),
         },
+        Flag::France => match (u * 3.0) as u32 {
+            0 => Rgb(0, 85, 164),
+            1 => Rgb(255, 255, 255),
+            _ => Rgb(239, 65, 53),
+        },
+        Flag::Brazil => {
+            // 20 x 14 units: green field, yellow rhombus, blue disc with a white band
+            let (x, y) = (u * 20.0, v * 14.0);
+            let (dx, dy) = (x - 10.0, y - 7.0);
+            if (dx * dx + dy * dy).sqrt() <= 3.5 {
+                let band = ((x - 10.0).powi(2) + (y - 15.0).powi(2)).sqrt();
+                if (band - 8.2).abs() < 0.6 {
+                    Rgb(255, 255, 255)
+                } else {
+                    Rgb(0, 39, 118)
+                }
+            } else if dx.abs() / 8.3 + dy.abs() / 5.8 <= 1.0 {
+                Rgb(255, 223, 0)
+            } else {
+                Rgb(0, 156, 59)
+            }
+        }
         Flag::Spain => {
             if (0.25..0.75).contains(&v) {
                 Rgb(241, 191, 0)
@@ -219,8 +250,16 @@ mod tests {
         let uk = render_flag(Flag::Uk, w, h, 4.0);
         assert_eq!(uk.rgba_at(33, 22), (200, 16, 46, 255)); // red cross in the middle
         assert_eq!(uk.rgba_at(17, 4), (1, 33, 105, 255)); // blue between the arms
+        let br = render_flag(Flag::Brazil, w, h, 4.0);
+        assert_eq!(br.rgba_at(3, 6), (0, 156, 59, 255)); // green field
+        assert_eq!(br.rgba_at(14, 22), (255, 223, 0, 255)); // yellow rhombus
+        assert_eq!(br.rgba_at(33, 15), (0, 39, 118, 255)); // blue disc
+        let fr = render_flag(Flag::France, w, h, 4.0);
+        assert_eq!(fr.rgba_at(10, 22), (0, 85, 164, 255));
+        assert_eq!(fr.rgba_at(33, 22), (255, 255, 255, 255));
+        assert_eq!(fr.rgba_at(56, 22), (239, 65, 53, 255));
         // the corners are rounded: fully clear at the very corner
-        for f in [&it, &es, &uk] {
+        for f in [&it, &es, &uk, &br, &fr] {
             assert_eq!(f.alpha_at(0, 0), 0);
             assert_eq!(f.alpha_at(w / 2, h / 2), 255);
         }

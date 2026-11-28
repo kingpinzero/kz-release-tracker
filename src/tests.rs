@@ -67,24 +67,30 @@ fn feed_edge_cases() {
     assert_eq!(r.tag, "t");
 }
 
-struct MockNet {
+pub(crate) struct MockNet {
     feed: Result<String, GitHubError>,
     api: RefCell<Vec<(String, Result<Value, GitHubError>)>>,
-    calls: RefCell<Vec<String>>,
+    pub(crate) calls: RefCell<Vec<String>>,
     rate: Cell<Option<i64>>,
     urls: RefCell<Vec<(String, Result<Value, GitHubError>)>>,
+    bytes: RefCell<Vec<(String, Result<Vec<u8>, GitHubError>)>>,
 }
 
 impl MockNet {
-    fn new(feed: Result<String, GitHubError>) -> Self {
-        MockNet { feed, api: RefCell::new(vec![]), calls: RefCell::new(vec![]), rate: Cell::new(None), urls: RefCell::new(vec![]) }
+    pub(crate) fn new(feed: Result<String, GitHubError>) -> Self {
+        MockNet { feed, api: RefCell::new(vec![]), calls: RefCell::new(vec![]), rate: Cell::new(None), urls: RefCell::new(vec![]), bytes: RefCell::new(vec![]) }
+    }
+    /// Answer for a picture address (exact match).
+    pub(crate) fn bytes(self, url: &str, r: Result<Vec<u8>, GitHubError>) -> Self {
+        self.bytes.borrow_mut().push((url.to_string(), r));
+        self
     }
     fn on(self, prefix: &str, r: Result<Value, GitHubError>) -> Self {
         self.api.borrow_mut().push((prefix.to_string(), r));
         self
     }
     /// Answer for a full URL (other hosts), matched by prefix.
-    fn url(self, prefix: &str, r: Result<Value, GitHubError>) -> Self {
+    pub(crate) fn url(self, prefix: &str, r: Result<Value, GitHubError>) -> Self {
         self.urls.borrow_mut().push((prefix.to_string(), r));
         self
     }
@@ -108,6 +114,18 @@ impl Net for MockNet {
         self.calls.borrow_mut().push(url.to_string());
         for (p, r) in self.urls.borrow().iter() {
             if url.to_lowercase().starts_with(&p.to_lowercase()) { // real servers match names case-insensitively
+                return r.clone();
+            }
+        }
+        Err(GitHubError::not_found())
+    }
+    fn http_json_auth(&self, url: &str, _bearer: &str) -> Result<Value, GitHubError> {
+        self.http_json(url)
+    }
+    fn http_bytes(&self, url: &str, _max: usize) -> Result<Vec<u8>, GitHubError> {
+        self.calls.borrow_mut().push(url.to_string());
+        for (u, r) in self.bytes.borrow().iter() {
+            if u == url {
                 return r.clone();
             }
         }
@@ -541,4 +559,39 @@ fn texts_with_values_follow_the_language() {
     assert_eq!(format_in(Lang::Es, "Update available: {} -> {}", &[&"v1", &"v2"]), "Actualización disponible: v1 -> v2");
     // a text without a translation stays English
     assert_eq!(format_in(Lang::It, "Not translated {}", &[&1]), "Not translated 1");
+}
+
+#[test]
+fn version_comparison() {
+    assert!(version_newer("v3.5.0", "3.4.0"));
+    assert!(version_newer("3.4.1", "3.4.0"));
+    assert!(version_newer("v4", "3.9.9"));
+    assert!(version_newer("v3.10.0", "3.9.0"));
+    assert!(!version_newer("v3.4.0", "3.4.0"));
+    assert!(!version_newer("v3.3.9", "3.4.0"));
+    assert!(!version_newer("3.4", "3.4.0"));
+    assert!(!version_newer("nightly", "3.4.0"));
+    assert!(!version_newer("v3.5.0", "dev"));
+}
+
+#[test]
+fn app_update_only_when_newer() {
+    let newer = FEED.replace("v1.2.3%2Fx", "v99.0.0");
+    let net = MockNet::new(Ok(newer.clone()));
+    let r = newer_app_release(&net, "3.4.0").unwrap().unwrap();
+    assert_eq!(r.tag, "v99.0.0");
+    assert!(newer_app_release(&net, "99.0.0").unwrap().is_none());
+    let odd = MockNet::new(Ok(FEED.to_string())); // tag "v1.2.3/x" is older than 3.4.0
+    assert!(newer_app_release(&odd, "3.4.0").unwrap().is_none());
+}
+
+#[test]
+fn app_update_settings_roundtrip() {
+    let d = parse_data("{\"settings\": {\"no_app_update_check\": true, \"app_update_checked\": \"2026-11-28\", \"app_update_told\": \"v3.5.0\"}}").unwrap();
+    assert!(d.settings.no_app_update_check);
+    assert_eq!((d.settings.app_update_checked.as_str(), d.settings.app_update_told.as_str()), ("2026-11-28", "v3.5.0"));
+    let fresh = parse_data("{}").unwrap();
+    assert!(!fresh.settings.no_app_update_check); // old files: the check is on
+    let text = serde_json::to_string(&fresh).unwrap();
+    assert!(!text.contains("app_update"));
 }
