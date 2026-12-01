@@ -16,7 +16,13 @@
 
 <br>
 
-<img src="docs/screenshot.png" alt="KZ Release Tracker, tema Neon" width="860">
+<img src="docs/screenshot-grid.png" alt="KZ Release Tracker, visuale a griglia" width="860">
+<br><sub><b>Visuale a griglia</b></sub>
+
+<br>
+
+<img src="docs/screenshot-list.png" alt="KZ Release Tracker, visuale a elenco" width="860">
+<br><sub><b>Visuale a elenco</b> (quella classica)</sub>
 
 </div>
 
@@ -77,6 +83,8 @@ KZ Release Tracker è un fork e esiste grazie al lavoro di altri:
 - Categorie, tab e badge, nomi dal README, *Ordina per sistema*, ricerca, tema Neon, lingue e il resto li ha aggiunti **KingpinZero**.
 
 Costruita con [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [serde_json](https://github.com/serde-rs/json) e [windows-sys](https://github.com/microsoft/windows-rs). Nomi e loghi di console, giochi e aziende appartengono ai rispettivi proprietari; l'app usa i loro nomi come etichette e i colori dei marchi per le tab.
+
+*Made in Italy, con amore, da un gamer per i gamer.*
 
 ## Licenza
 

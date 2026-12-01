@@ -16,7 +16,13 @@
 
 <br>
 
-<img src="docs/screenshot.png" alt="KZ Release Tracker, Neon theme" width="860">
+<img src="docs/screenshot-grid.png" alt="KZ Release Tracker, grid view" width="860">
+<br><sub><b>Grid view</b></sub>
+
+<br>
+
+<img src="docs/screenshot-list.png" alt="KZ Release Tracker, list view" width="860">
+<br><sub><b>List view</b> (the classic one). Screenshots are in Italian: the app also speaks English, Español, Português and Français.</sub>
 
 </div>
 
@@ -97,6 +103,8 @@ KZ Release Tracker is a fork, and it exists thanks to the work of others:
 - Feedback that shaped 3.4.1 (confirmation on *Mark all as seen*, the cover popup switch, *Save README and release info*) came from **[u/Falkoren](https://www.reddit.com/user/Falkoren/)** on Reddit.
 
 Built with [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [serde_json](https://github.com/serde-rs/json) and [windows-sys](https://github.com/microsoft/windows-rs). Names and logos of consoles, games and companies belong to their owners; the app only uses their names as labels and their brand colours for the tabs.
+
+*Made in Italy, with love, from a gamer to gamers.*
 
 ## License
 
