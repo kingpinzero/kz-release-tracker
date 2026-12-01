@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.4.1] - 2026-12-02
+Three changes that come straight from a user's feedback (thanks to **Falkoren** on Reddit for the ideas).
+- **"Mark all as seen" now asks first.** It shows how many projects it will clear and waits for a Yes; nothing is asked when there is nothing to clear.
+- **The large cover can be switched off.** *Settings > Show the large cover when the mouse rests on a project* (on by default).
+- **Save README and release info.** Right-click one or more projects > *Save README and release info*: a folder named as in your list is made in a `notes` folder next to `projects.json`, with a copy of the project's `README.md` (GitHub projects) and a `RELEASE.txt` with the latest release, its date and its download page. Nothing else is downloaded: the app still never fetches or installs a release for you. The folder opens when done.
+
 ## [3.4.0] - 2026-11-27
 - **Grid view.** A button at the bottom right (next to the language flag) switches between the list and a grid of covers. Each tile shows the cover (a card in the colour of the system when there is none), then the name, the release with an *Update* pill when there is news, and the author. Click, Ctrl / Shift click, arrow keys, Enter, F2, Delete, Ctrl+A and the right-click menu work as in the list; Ctrl + mouse wheel makes the tiles bigger or smaller. The choice is remembered.
 - **Covers, chosen by you.** Right-click a project > *Set cover...* and pick a PNG or JPEG on your PC; it is shrunk to 256 px, saved as a small JPEG in a `covers` folder next to `projects.json`, and shown large when the mouse rests on the project's row (*Remove cover* undoes it). Nothing is bundled or downloaded for this. A project without a cover shows a card with its name and system, in the colour of the system.

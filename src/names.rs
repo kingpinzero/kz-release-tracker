@@ -51,12 +51,17 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
 /// The README of a GitHub repository. `None` when it has none or it cannot be read: the name hint is
 /// optional, so no error is ever reported (a rate limit, for instance, just means no hint).
 pub fn fetch_readme(net: &dyn Net, owner: &str, repo: &str, token: &str) -> Option<String> {
+    let bytes = fetch_readme_bytes(net, owner, repo, token)?;
+    Some(String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_README_BYTES)]).into_owned())
+}
+
+/// The whole README file as it is (to keep a copy of it).
+pub fn fetch_readme_bytes(net: &dyn Net, owner: &str, repo: &str, token: &str) -> Option<Vec<u8>> {
     let d = net.api_get(&format!("/repos/{}/{}/readme", owner, repo), token).ok()?;
     if d.get("encoding").and_then(|e| e.as_str()) != Some("base64") {
         return None;
     }
-    let bytes = base64_decode(d.get("content")?.as_str()?)?;
-    Some(String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_README_BYTES)]).into_owned())
+    base64_decode(d.get("content")?.as_str()?)
 }
 
 // ---------------------------------------------------------------------------

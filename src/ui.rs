@@ -62,6 +62,7 @@ const M_COPY: u32 = 208;
 const M_COVER: u32 = 209;
 const M_COVER_CLEAR: u32 = 210;
 const M_COVER_FIND: u32 = 211;
+const M_NOTES: u32 = 212;
 const M_COVER_PICK_BASE: u32 = 4000; // + index in the list of versions offered
 const M_CAT_NONE: u32 = 230;
 const M_TAB_DELETE: u32 = 232;
@@ -223,6 +224,8 @@ pub enum Job {
     Covers(CoverReport),
     /// The look for a newer version of this app is over (None = up to date or no answer).
     AppUpdate(Option<Release>),
+    /// README and release info saved: how many projects, how many READMEs, the folder, the first error.
+    Notes { projects: usize, readmes: usize, folder: Option<PathBuf>, error: Option<String> },
 }
 
 /// What a search for covers found, for the status line (or the menu of versions to choose from).
@@ -290,6 +293,7 @@ pub struct App {
     cover_shown: Cell<bool>,
     cover_cache_key: RefCell<String>,     // fx_cache key of the picture the popup shows
     cover_busy: Cell<bool>,               // a search for covers is running
+    notes_busy: Cell<bool>,               // README / release info being saved
     grid_mode: Cell<bool>,                // the grid is shown instead of the list
     grid_scroll: Cell<i32>,               // how far the grid is scrolled, in pixels
     grid_hot: Cell<isize>,                // the tile under the mouse
@@ -473,6 +477,7 @@ impl App {
             cover_shown: Cell::new(false),
             cover_cache_key: RefCell::new(String::new()),
             cover_busy: Cell::new(false),
+            notes_busy: Cell::new(false),
             grid_mode: Cell::new(grid_view),
             grid_scroll: Cell::new(0),
             grid_hot: Cell::new(-1),
@@ -1293,6 +1298,52 @@ impl App {
         });
     }
 
+    /// Keep a copy of the README and the latest release info of the selected projects, one folder each
+    /// (named as in the list) in a `notes` folder next to projects.json.
+    fn save_notes_of_selected(&self) {
+        if self.notes_busy.get() {
+            return;
+        }
+        let projects = self.selected_projects();
+        if projects.is_empty() {
+            self.set_status(t("Select one or more projects first."));
+            return;
+        }
+        self.notes_busy.set(true);
+        self.set_status(&tr!("Saving README and release info for {} ...", count(projects.len(), t("project"), t("projects"))));
+        let dir = self.data_path.parent().map(|p| p.join("notes")).unwrap_or_else(|| PathBuf::from("notes"));
+        let (net, token, target) = (self.net.clone(), self.token(), self.hwnd.get() as usize);
+        std::thread::spawn(move || {
+            let (mut readmes, mut done, mut error, mut folder) = (0, 0, None, None);
+            for p in &projects {
+                match save_notes(&*net, &dir, p, &token) {
+                    Ok(s) => {
+                        done += 1;
+                        readmes += s.readme as usize;
+                        folder = Some(if projects.len() == 1 { s.folder } else { dir.clone() });
+                    }
+                    Err(e) => {
+                        error.get_or_insert(e);
+                    }
+                }
+            }
+            post_job(target, Job::Notes { projects: done, readmes, folder, error });
+        });
+    }
+
+    fn on_notes(&self, projects: usize, readmes: usize, folder: Option<PathBuf>, error: Option<String>) {
+        self.notes_busy.set(false);
+        if let Some(e) = error {
+            self.set_status(t("Could not save everything."));
+            message_box(self.hwnd.get(), &e, MB_OK | MB_ICONERROR);
+        } else {
+            self.set_status(&tr!("Saved {}, {} with a README.", count(projects, t("project"), t("projects")), readmes));
+        }
+        if let Some(f) = folder {
+            shell_open(&f.to_string_lossy());
+        }
+    }
+
     /// Once a day at most, quietly look whether a newer version of this app is out.
     fn app_update_check(&self) {
         let today = today_ymd();
@@ -1356,11 +1407,15 @@ impl App {
                 self.on_app_update(r);
                 return;
             }
+            Job::Notes { projects, readmes, folder, error } => {
+                self.on_notes(projects, readmes, folder, error);
+                return;
+            }
             other => other,
         };
         self.set_busy(false, None);
         match job {
-            Job::Thumb(..) | Job::ThumbsDone { .. } | Job::Covers(_) | Job::AppUpdate(_) => {} // handled above
+            Job::Thumb(..) | Job::ThumbsDone { .. } | Job::Covers(_) | Job::AppUpdate(_) | Job::Notes { .. } => {} // handled above
             Job::Search { query, hits, problems } => {
                 if hits.is_empty() {
                     self.set_status(t("Nothing found."));
@@ -1492,6 +1547,13 @@ impl App {
 
     /// "Mark all as seen": every project with a release not seen yet, in every tab.
     fn mark_all_seen(&self) {
+        let waiting = self.data.borrow().projects.iter().filter(|p| has_update(p) && p.latest.is_some()).count();
+        if waiting > 0 {
+            let msg = tr!("Mark {} as seen?\n\nTheir \"Update available\" marks will be cleared.", count(waiting, t("project"), t("projects")));
+            if message_box(self.hwnd.get(), &msg, MB_YESNO | MB_ICONQUESTION) != IDYES {
+                return;
+            }
+        }
         let n = {
             let mut d = self.data.borrow_mut();
             let mut n = 0;
@@ -1950,6 +2012,7 @@ impl App {
             add(M_COVER, t("Set cover..."), if sel.len() == 1 { 0 } else { MF_GRAYED });
             add(M_COVER_CLEAR, t("Remove cover"), if has_cover { 0 } else { MF_GRAYED });
             add(M_COVER_FIND, t("Find covers online"), if self.cover_busy.get() { MF_GRAYED } else { 0 });
+            add(M_NOTES, t("Save README and release info"), if self.notes_busy.get() { MF_GRAYED } else { 0 });
             add(M_PRE, t("Include pre-releases"), if sel[0].0 { MF_CHECKED } else { 0 });
             // Category > every known category, "No category", "New category..."
             let cats = self.categories();
@@ -1982,6 +2045,7 @@ impl App {
             M_COVER => self.set_cover(),
             M_COVER_CLEAR => self.clear_cover(),
             M_COVER_FIND => self.find_covers(),
+            M_NOTES => self.save_notes_of_selected(),
             M_PRE => self.toggle_prerelease(),
             M_REMOVE => self.remove_selected(),
             M_CAT_NONE => self.set_category_of_selected(""),
@@ -3008,7 +3072,7 @@ impl App {
         }
     }
 
-    fn hide_cover(&self) {
+    pub(crate) fn hide_cover(&self) {
         unsafe {
             let cw = self.cover_wnd.get();
             if !cw.is_null() && IsWindowVisible(cw) != 0 {
@@ -3022,6 +3086,9 @@ impl App {
 
     /// The mouse moved over the list: a new row starts the wait before its cover appears.
     unsafe fn cover_mouse(&self, x: i32, y: i32) {
+        if self.data.borrow().settings.no_cover_popup {
+            return;
+        }
         let c = self.ctl.get();
         let mut hti: LVHITTESTINFO = std::mem::zeroed();
         hti.pt = POINT { x, y };

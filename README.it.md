@@ -44,6 +44,7 @@ Scarica `KZReleaseTracker.exe` dall'**[ultima release](https://github.com/kingpi
 - **Cinque lingue: English, Italiano, Español, Português (Brasil), Français.** L'app parte nella lingua di Windows; la bandiera in basso a destra la cambia subito.
 - **Piccole immagini** (facoltative, spente di default): l'avatar del proprietario di ogni progetto accanto al nome, scaricato sul tuo PC quando lo attivi in *Impostazioni* e tenuto in una cartella `thumbs` accanto a `projects.json`. Nulla è incluso nell'app.
 - **Avviso nuova versione:** al massimo una volta al giorno, all'avvio, l'app controlla l'ultima release di questo repository e ti avvisa una volta se ne è uscita una più recente, offrendo di aprire la pagina di download. Non installa mai nulla da sola; si spegne in *Impostazioni*.
+- **Tieni una copia del README:** tasto destro > *Salva README e info release* crea una cartella col nome della tua lista (in `notes`, accanto a `projects.json`) con il `README.md` del progetto e un `RELEASE.txt` con l'ultima release e la pagina di download. Non viene scaricato altro.
 - **Importa / Esporta** l'elenco in `.json` (unisci o sostituisci; il token non viene mai esportato).
 - Ordinamento per colonna, DPI per monitor, colonne ridimensionabili. Portatile: niente installer, niente voci nel registro. I dati sono in `projects.json` accanto all'exe (o in `%APPDATA%\KZReleaseTracker` se quella cartella è in sola lettura).
 

@@ -15,6 +15,7 @@ pub use i18n::{count, lang, set_lang, t, Lang, LANGS};
 mod categories;
 mod fx;
 mod names;
+mod notes;
 mod search;
 mod thumbs;
 mod covers;
@@ -23,6 +24,7 @@ mod steamgriddb;
 pub use categories::*;
 pub use fx::*;
 pub use names::*;
+pub use notes::*;
 pub use search::*;
 pub use thumbs::*;
 pub use covers::*;
@@ -181,6 +183,9 @@ pub struct Settings {
     /// The newest version already announced, so the same one is told only once.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub app_update_told: String,
+    /// The user switched off the large cover shown when the mouse rests on a row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_cover_popup: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -189,7 +194,7 @@ fn is_zero(n: &u32) -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { token: String::new(), check_on_launch: false, theme: String::new(), sort_col: String::new(), sort_asc: true, categories: Vec::new(), language: String::new(), thumbnails: false, steamgriddb_key: String::new(), grid_view: false, grid_size: 0, no_app_update_check: false, app_update_checked: String::new(), app_update_told: String::new() }
+        Settings { token: String::new(), check_on_launch: false, theme: String::new(), sort_col: String::new(), sort_asc: true, categories: Vec::new(), language: String::new(), thumbnails: false, steamgriddb_key: String::new(), grid_view: false, grid_size: 0, no_app_update_check: false, app_update_checked: String::new(), app_update_told: String::new(), no_cover_popup: false }
     }
 }
 
@@ -648,6 +653,7 @@ pub fn parse_data(text: &str) -> Option<Data> {
         data.settings.grid_view = s.get("grid_view").is_some_and(truthy);
         data.settings.no_app_update_check = s.get("no_app_update_check").is_some_and(truthy);
         data.settings.app_update_checked = str_field(s.get("app_update_checked"), 10);
+        data.settings.no_cover_popup = s.get("no_cover_popup").is_some_and(truthy);
         data.settings.app_update_told = str_field(s.get("app_update_told"), 40);
         data.settings.grid_size = s.get("grid_size").and_then(|v| v.as_u64()).map_or(0, |n| (n as u32).clamp(112, 256));
         data.settings.language = match s.get("language").and_then(|l| l.as_str()).and_then(i18n::Lang::from_code) {

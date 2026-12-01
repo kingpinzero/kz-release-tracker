@@ -44,6 +44,7 @@ Descarga `KZReleaseTracker.exe` de la **[última release](https://github.com/kin
 - **Cinco idiomas: English, Italiano, Español, Português (Brasil), Français.** La aplicación arranca en el idioma de Windows; la bandera de abajo a la derecha lo cambia al instante.
 - **Imágenes pequeñas** (opcionales, desactivadas por defecto): el avatar del propietario de cada proyecto junto a su nombre, descargado en tu PC al activarlo en *Ajustes* y guardado en una carpeta `thumbs` junto a `projects.json`. No se incluye nada en la aplicación.
 - **Aviso de nueva versión:** como máximo una vez al día, al iniciar, la app mira la última release de este repositorio y te avisa una vez si hay una más reciente, ofreciendo abrir la página de descarga. Nunca instala nada por sí sola; se desactiva en *Ajustes*.
+- **Guarda una copia del README:** clic derecho > *Guardar README e info de la release* crea una carpeta con el nombre de tu lista (en `notes`, junto a `projects.json`) con el `README.md` del proyecto y un `RELEASE.txt` con la última release y su página de descarga. No se descarga nada más.
 - **Importar / Exportar** la lista en `.json` (combinar o reemplazar; el token nunca se exporta).
 - Orden por columna, DPI por monitor, columnas redimensionables. Portátil: sin instalador ni entradas en el registro. Los datos están en `projects.json` junto al exe (o en `%APPDATA%\KZReleaseTracker` si esa carpeta es de solo lectura).
 

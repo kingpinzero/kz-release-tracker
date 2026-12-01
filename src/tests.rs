@@ -595,3 +595,56 @@ fn app_update_settings_roundtrip() {
     let text = serde_json::to_string(&fresh).unwrap();
     assert!(!text.contains("app_update"));
 }
+
+#[test]
+fn notes_folder_names_are_safe() {
+    assert_eq!(folder_name("Super Stardust HD (PS3) - project-stardust"), "Super Stardust HD (PS3) - project-stardust");
+    assert_eq!(folder_name("a/b:c*d?"), "a b c d");
+    assert_eq!(folder_name("name. "), "name");
+    assert_eq!(folder_name("CON"), "project CON");
+    assert_eq!(folder_name("lpt1.txt"), "project lpt1.txt");
+    assert_eq!(folder_name("???"), "project");
+    assert!(folder_name(&"x".repeat(300)).chars().count() <= 80);
+}
+
+#[test]
+fn notes_are_saved_with_the_readme() {
+    let dir = std::env::temp_dir().join(format!("kz-notes-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let readme = "# Hello\nbody";
+    let b64 = {
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut o = String::new();
+        for c in readme.as_bytes().chunks(3) {
+            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            for i in 0..4 {
+                if i <= c.len() { o.push(A[(n >> (18 - 6 * i) & 63) as usize] as char) } else { o.push('=') }
+            }
+        }
+        o
+    };
+    let net = MockNet::new(Err(GitHubError::not_found())).on("/repos/o/r/readme", Ok(json!({"encoding": "base64", "content": b64})));
+    let mut p = proj("o", "r");
+    p.custom_name = Some("My: Game".into());
+    p.latest = Some(rel(1, "v1.0", "2026-12-01T10:00:00Z"));
+    let s = save_notes(&net, &dir, &p, "").unwrap();
+    assert!(s.readme);
+    assert_eq!(s.folder, dir.join("My Game"));
+    assert_eq!(std::fs::read_to_string(s.folder.join("README.md")).unwrap(), readme);
+    let info = std::fs::read_to_string(s.folder.join("RELEASE.txt")).unwrap();
+    assert!(info.contains("v1.0") && info.contains("2026-12-01"));
+    // no README (or another host): the release info alone
+    let mut q = proj("o", "r2");
+    q.host = Some("codeberg.org".into());
+    let s2 = save_notes(&net, &dir, &q, "").unwrap();
+    assert!(!s2.readme && s2.folder.join("RELEASE.txt").is_file() && !s2.folder.join("README.md").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cover_popup_setting_roundtrip() {
+    let d = parse_data("{\"settings\": {\"no_cover_popup\": true}}").unwrap();
+    assert!(d.settings.no_cover_popup);
+    assert!(!parse_data("{}").unwrap().settings.no_cover_popup);
+    assert!(!serde_json::to_string(&parse_data("{}").unwrap()).unwrap().contains("no_cover_popup"));
+}

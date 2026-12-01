@@ -1,6 +1,6 @@
 [package]
 name = "kz-release-tracker"
-version = "3.4.0"
+version = "3.4.1"
 edition = "2021"
 description = "Tracks the latest release of the projects you follow on GitHub, GitLab, Codeberg and other Git servers. Windows, Win32, one portable exe."
 license = "MIT"
