@@ -1,7 +1,7 @@
 # Changelog
 
 ## [3.4.1] - 2026-12-02
-Three changes that come straight from a user's feedback (thanks to **Falkoren** on Reddit for the ideas).
+Three changes that come straight from a user's feedback. Credits: ideas and suggestions by **[u/Falkoren](https://www.reddit.com/user/Falkoren/)** on Reddit (r/recomps). Thank you!
 - **"Mark all as seen" now asks first.** It shows how many projects it will clear and waits for a Yes; nothing is asked when there is nothing to clear.
 - **The large cover can be switched off.** *Settings > Show the large cover when the mouse rests on a project* (on by default).
 - **Save README and release info.** Right-click one or more projects > *Save README and release info*: a folder named as in your list is made in a `notes` folder next to `projects.json`, with a copy of the project's `README.md` (GitHub projects) and a `RELEASE.txt` with the latest release, its date and its download page. Nothing else is downloaded: the app still never fetches or installs a release for you. The folder opens when done.

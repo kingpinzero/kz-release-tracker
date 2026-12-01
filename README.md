@@ -94,6 +94,7 @@ KZ Release Tracker is a fork, and it exists thanks to the work of others:
 
 - **[santosasarno-code](https://github.com/santosasarno-code)** wrote [**GitHub Release Tracker (Rust edition)**](https://github.com/santosasarno-code/github-release-tracker-rs), the app this one is based on, itself a rewrite of the original Python / tkinter app [**github-release-tracker**](https://github.com/santosasarno-code/github-release-tracker). The release lookup, the data format, the native Win32 window and the first version of most of what you see here are theirs. Thank you.
 - Categories, tabs and badges, names from the README, *Sort by system*, search, the Neon theme, the languages and the rest were added by **KingpinZero**.
+- Feedback that shaped 3.4.1 (confirmation on *Mark all as seen*, the cover popup switch, *Save README and release info*) came from **[u/Falkoren](https://www.reddit.com/user/Falkoren/)** on Reddit.
 
 Built with [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [serde_json](https://github.com/serde-rs/json) and [windows-sys](https://github.com/microsoft/windows-rs). Names and logos of consoles, games and companies belong to their owners; the app only uses their names as labels and their brand colours for the tabs.
 
