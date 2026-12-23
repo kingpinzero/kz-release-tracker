@@ -26,6 +26,9 @@ KZ Release Tracker es una pequeña aplicación para Windows que sigue la última
 
 Solo lee la información de las releases: no descarga ni instala nada.
 
+<p align="center"><a href="https://www.paypal.com/donate?business=9AU7V4X7P2UEN&no_recurring=0&currency_code=EUR&item_name=To+support+more+projects+and+development+costs.+Anything+helps%2C+even+a+coffee%21+Thanks+from+the+bottom+of+my+heart%21"><img src="https://www.paypalobjects.com/en_US/IT/i/btn/btn_donateCC_LG.gif" alt="Donate with PayPal"></a><br>
+<i>¿Te gusta? Apoya el desarrollo de este y de futuros proyectos con una donación, aunque sea un café ☕ ¡Gracias de corazón! ❤️</i></p>
+
 ## Descarga
 
 Descarga `KZReleaseTracker.exe` de la **[última release](https://github.com/kingpinzero/kz-release-tracker/releases/latest)** y ejecútalo. No hay nada que instalar: basta Windows 10 u 11 y conexión a Internet.
