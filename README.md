@@ -103,6 +103,14 @@ KZ Release Tracker is a fork, and it exists thanks to the work of others:
 
 Built with [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [serde_json](https://github.com/serde-rs/json) and [windows-sys](https://github.com/microsoft/windows-rs). Names and logos of consoles, games and companies belong to their owners; the app only uses their names as labels and their brand colours for the tabs.
 
+## More projects by the same author
+
+* **[SSF2T DOS Edition Remastered](https://github.com/kingpinzero/SSF2T-DOS-Edition-Remastered)**: the forgotten 1995 PC CD-ROM *Super Street Fighter II Turbo*, native on Windows
+* **[Pray for Death: Dead Again](https://github.com/kingpinzero/DEADAGAIN)**: the 1996 DOS fighting game, statically recompiled for Windows and Linux
+* **[Fightin' Spirit CD32 Remaster](https://github.com/kingpinzero/Fightin-Spirit-Perpetual-Craze)**: Light Shock's Italian cult fighter, native on Windows and Linux
+* **[Gekido Collection](https://github.com/kingpinzero/Gekido-Collection)**: *Gekido: Urban Fighters* (PS1) and *Gekido Advance* (GBA), recompiled, with a launcher and extras
+* **[TOTO: Prism Arts Rally Collection](https://github.com/kingpinzero/TOTO)**: *Rally de Africa* and *Rally de Europe* (PS1), recompiled for Windows
+
 ## License
 
 [MIT](LICENSE). Copyright (c) 2026 santosasarno-code; modifications copyright (c) 2026 KingpinZero. Keep both notices if you fork it.
