@@ -90,6 +90,7 @@ Hecha con [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [serde_j
 * **[Fightin' Spirit CD32 Remaster](https://github.com/kingpinzero/Fightin-Spirit-Perpetual-Craze)**: el juego de lucha italiano de culto de Light Shock, nativo en Windows y Linux
 * **[Gekido Collection](https://github.com/kingpinzero/Gekido-Collection)**: *Gekido: Urban Fighters* (PS1) y *Gekido Advance* (GBA), recompilados, con lanzador y extras
 * **[TOTO: Prism Arts Rally Collection](https://github.com/kingpinzero/TOTO)**: *Rally de Africa* y *Rally de Europe* (PS1), recompilados para Windows
+* **[Dogana](https://github.com/kingpinzero/Dogana)**: una pequeña app para Windows que revisa un archivo descargado antes de abrirlo, con VirusTotal y los catálogos No-Intro y Redump
 
 ## Licencia
 
